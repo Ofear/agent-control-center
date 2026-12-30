@@ -1,0 +1,180 @@
+import { execFile, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { homedir, platform } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { promisify } from 'node:util'
+import { oneLine, ownWords, shorten, type AgentEvent, type Capabilities, type Health } from '@acc/core'
+import { DesktopList, findDesktopEngine, type DesktopSession } from './desktop'
+import { listChats, readMessages, type Message } from './transcripts'
+import type { AgentAdapter, OpenResult, SessionSnapshot, TranscriptLine } from './types'
+
+const run = promisify(execFile)
+type LiveRow = { sessionId?: string; cwd: string; name?: string; status?: 'busy' | 'waiting' | 'idle'; waitingFor?: string; startedAt: number }
+type Block = { type: string; text?: string; id?: string; name?: string; input?: any; tool_use_id?: string; is_error?: boolean }
+
+const desktopIdPattern = /^local_[0-9a-f-]{36}$/
+const uuidPattern = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+
+/** The `claude` program can be outside of PATH when the dashboard starts from a shortcut. Without it, the copy inside Claude Desktop does the same work. */
+export function findClaude(): string {
+  const name = platform() === 'win32' ? 'claude.exe' : 'claude'
+  const known = [join(homedir(), '.local', 'bin', name), ...(process.env.PATH ?? '').split(delimiter).filter(Boolean).map(folder => join(folder, name))]
+  if (platform() === 'win32') known.push(join(process.env.APPDATA ?? '', 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', name))
+  return process.env.ACC_CLAUDE ?? known.find(existsSync) ?? findDesktopEngine(name) ?? 'claude'
+}
+
+const blocksOf = (message: Message): Block[] => {
+  const content = (message.message as { content?: string | Block[] })?.content
+  return typeof content === 'string' ? [{ type: 'text', text: content }] : (content ?? [])
+}
+const textOf = (message: Message) => blocksOf(message).filter(block => block.type === 'text').map(block => block.text ?? '').join('\n').trim()
+const timeOf = (message: Message) => (message.timestamp ? Date.parse(message.timestamp) : 0)
+
+export class ClaudeAdapter implements AgentAdapter {
+  readonly provider = 'claude' as const
+  private lastLive: LiveRow[] = []
+  private history: SessionSnapshot[] = []
+  private historyAt = 0
+  private commandError = 'Not checked yet'
+  private historyError = 'Not checked yet'
+  private desktopCount = 0
+
+  constructor(private readonly hostId: string, private readonly command = findClaude, private readonly desktop = new DesktopList()) {}
+
+  health(): Health[] {
+    return [
+      { id: 'claude-command', label: 'Live session list', ok: !this.commandError, detail: this.commandError || 'claude agents --json works' },
+      { id: 'claude-history', label: 'Old sessions', ok: !this.historyError, detail: this.historyError || 'The Claude Agent SDK reads them' },
+      { id: 'claude-desktop', label: 'Claude Desktop list', ok: this.desktopCount > 0, detail: this.desktopCount ? `${this.desktopCount} sessions, with the same names as in Claude Desktop` : 'Not found. All sessions are shown.' },
+    ]
+  }
+
+  capabilities(session: { nativeId: string; desktopId: string | null; isBridgeLive: boolean }): Capabilities {
+    const canOpen = session.desktopId !== null || !this.commandError
+    return session.isBridgeLive
+      ? { read: true, live: true, open: canOpen, reply: true, guard: true, why: 'The Claude mod is connected.' }
+      : { read: true, live: false, open: canOpen, reply: false, guard: false, why: 'This session does not run the Claude mod, so it is read-only here. A session loads the mod when it starts.' }
+  }
+
+  async discover(): Promise<SessionSnapshot[]> {
+    const [live, history, desktop] = await Promise.all([this.readLive(), this.readHistory(), this.desktop.read()])
+    this.desktopCount = new Set([...desktop.values()].map(session => session.desktopId)).size
+    const found = new Map(history.map(snapshot => [snapshot.nativeId, snapshot]))
+    for (const row of live) {
+      if (!row.sessionId) continue
+      const old = found.get(row.sessionId)
+      found.set(row.sessionId, {
+        nativeId: row.sessionId, hostId: this.hostId, title: row.name ?? old?.title ?? 'Untitled session', cwd: row.cwd, branch: old?.branch ?? '',
+        surface: 'unknown', goal: old?.goal ?? '', startedAt: old?.startedAt || row.startedAt, updatedAt: old?.updatedAt ?? row.startedAt,
+        live: { status: row.status ?? 'idle', waitingFor: row.waitingFor },
+      })
+    }
+    for (const [id, own] of desktop) if (own.isListed && own.cwd && !found.has(id)) found.set(id, this.withoutText(id, own))
+    return desktop.size ? [...found.values()].map(snapshot => asInDesktop(snapshot, desktop.get(snapshot.nativeId))) : [...found.values()]
+  }
+
+  /** Claude Desktop still lists this session, but Claude Code has no text of it any more. */
+  private withoutText(nativeId: string, own: DesktopSession): SessionSnapshot {
+    return { nativeId, hostId: this.hostId, title: own.title, cwd: own.cwd, branch: '', surface: 'desktop', goal: '', startedAt: own.startedAt, updatedAt: own.at, live: null }
+  }
+
+  private async readLive(): Promise<LiveRow[]> {
+    try {
+      const { stdout } = await run(this.command(), ['agents', '--json'], { timeout: 15_000, maxBuffer: 20_000_000, windowsHide: true })
+      this.commandError = ''
+      this.lastLive = JSON.parse(stdout)
+      return this.lastLive
+    } catch (error) {
+      const isMissing = (error as NodeJS.ErrnoException).code === 'ENOENT'
+      this.commandError = isMissing ? 'The "claude" program was not found, and not in Claude Desktop. Live states come only from the Claude mod.' : shorten(oneLine(String(error)), 200)
+      return isMissing ? [] : this.lastLive
+    }
+  }
+
+  /** Old sessions change slowly, so the list is read every 30 seconds. */
+  private async readHistory(): Promise<SessionSnapshot[]> {
+    if (Date.now() - this.historyAt < 30_000) return this.history
+    try {
+      const chats = await listChats()
+      this.historyError = ''
+      this.historyAt = Date.now()
+      this.history = chats.filter(chat => chat.cwd).map(chat => ({
+        nativeId: chat.id, hostId: this.hostId, title: shorten(oneLine(chat.title || 'Untitled session'), 90), cwd: chat.cwd,
+        branch: chat.branch, surface: 'unknown', goal: chat.firstPrompt, startedAt: chat.startedAt, updatedAt: chat.updatedAt, live: null,
+      }))
+      return this.history
+    } catch (error) {
+      this.historyError = shorten(oneLine(String(error)), 200)
+      return this.history
+    }
+  }
+
+  async readEvents(nativeId: string, cwd: string, live: SessionSnapshot['live']): Promise<AgentEvent[]> {
+    return eventsFrom(await readMessages(nativeId, 400), nativeId, live)
+  }
+
+  async transcript(nativeId: string, cwd: string): Promise<TranscriptLine[]> {
+    const messages = await readMessages(nativeId, 200)
+    return messages.map(message => ({
+      role: message.type === 'user' ? ('user' as const) : ('assistant' as const), text: textOf(message).slice(0, 8000),
+      tools: blocksOf(message).filter(block => block.type === 'tool_use').map(block => block.name ?? 'tool'), at: timeOf(message),
+    })).filter(line => line.text || line.tools.length)
+  }
+
+  /** The Desktop link comes from the Desktop app. `claude --desktop --resume` is the documented way. */
+  async open(session: { nativeId: string; desktopId: string | null }): Promise<OpenResult> {
+    if (session.desktopId && desktopIdPattern.test(session.desktopId)) return openLink(`claude://claude.ai/epitaxy/${session.desktopId}`)
+    if (!uuidPattern.test(session.nativeId)) return { ok: false, detail: 'The session id has an unknown shape.' }
+    try {
+      const { stdout } = await run(this.command(), ['--desktop', '--resume', session.nativeId], { timeout: 20_000, windowsHide: true })
+      return { ok: true, detail: oneLine(stdout) || 'Claude Desktop got the request.' }
+    } catch (error) {
+      return { ok: false, detail: shorten(oneLine(String((error as { stderr?: string }).stderr || error)), 300) }
+    }
+  }
+}
+
+/** Gives a session the name and the place it has in Claude Desktop. */
+function asInDesktop(snapshot: SessionSnapshot, own: DesktopSession | undefined): SessionSnapshot {
+  const isListed = snapshot.live !== null || own?.isListed === true
+  if (!own) return { ...snapshot, isListed }
+  return { ...snapshot, isListed, title: own.title || snapshot.title, surface: 'desktop', desktopId: own.desktopId, isPinned: own.isPinned, needs: own.needs }
+}
+
+/** Claude Code also writes its own notes as user messages. */
+const notTyped = /^(<(task-notification|system-reminder|local-command|command-|bash-|teammate-message|ci-monitor-event|side-sessions-event)|\[Request interrupted|\[SYSTEM NOTIFICATION|\/[a-z][\w:-]*(\s|$)|Stop hook|This session is being continued|Caveat:|Tool loaded)/
+
+/** Turns the newest messages of a transcript into the same events that the mod sends. */
+export function eventsFrom(messages: Message[], nativeId: string, live: SessionSnapshot['live']): AgentEvent[] {
+  const last = messages.at(-1)
+  if (!last) return []
+  const events: AgentEvent[] = []
+  const add = (kind: AgentEvent['kind'], id: string, occurredAt: number, payload: unknown) =>
+    events.push({ eventId: `read:${nativeId}:${kind}:${id}`, source: 'claude-transcript', sessionId: nativeId, seq: events.length, occurredAt, schemaVersion: 1, kind, payload } as AgentEvent)
+
+  const request = live?.status === 'busy' ? messages.findLast(message => message.type === 'user' && ownWords(textOf(message)) && !notTyped.test(ownWords(textOf(message)))) : undefined
+  if (request) add('turn.started', request.uuid, timeOf(request), { turnId: request.uuid, text: ownWords(textOf(request)).slice(0, 4000) })
+
+  const results = messages.flatMap(blocksOf).filter(block => block.tool_use_id)
+  const answered = new Set(results.map(block => block.tool_use_id))
+  const worked = new Set(results.filter(block => !block.is_error).map(block => block.tool_use_id))
+  for (const message of messages) {
+    for (const block of blocksOf(message)) {
+      const path = block.input?.file_path ?? block.input?.notebook_path
+      if (block.type === 'tool_use' && ['Edit', 'Write', 'NotebookEdit'].includes(block.name ?? '') && typeof path === 'string' && worked.has(block.id)) add('file.changed', block.id!, timeOf(message), { path, tool: block.name })
+    }
+  }
+  const question = messages.flatMap(message => blocksOf(message).map(block => ({ block, at: timeOf(message) }))).findLast(({ block }) => block.name === 'AskUserQuestion' && !answered.has(block.id))
+  if (live?.status === 'waiting' && question) add('question.asked', question.block.id!, question.at, { requestId: question.block.id, questions: question.block.input.questions.map((item: object) => ({ header: '', multiSelect: false, options: [], ...item })) })
+  else if (live?.status !== 'busy' && last.type === 'assistant' && textOf(last)) add('turn.completed', last.uuid, timeOf(last), { turnId: last.uuid, answer: textOf(last).slice(0, 20_000), reason: 'answer' })
+  return events
+}
+
+function openLink(link: string): Promise<OpenResult> {
+  const [command, args] = platform() === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', link]] : platform() === 'darwin' ? ['open', [link]] : ['xdg-open', [link]]
+  return new Promise(resolve => {
+    const child = spawn(command as string, args as string[], { stdio: 'ignore', detached: true, windowsHide: true })
+    child.once('error', error => resolve({ ok: false, detail: String(error) }))
+    child.once('spawn', () => { child.unref(); resolve({ ok: true, detail: 'The computer got the link for Claude Desktop.' }) })
+  })
+}

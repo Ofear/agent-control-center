@@ -1,0 +1,5 @@
+{
+  "name": "agent-control-center",
+  "owner": { "name": "Ofear" },
+  "plugins": [{ "name": "control-center", "source": "./plugin", "description": "One page with all your Claude Code chats. It shows their questions and brings your answers back." }]
+}

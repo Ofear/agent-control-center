@@ -1,0 +1,1 @@
+{ "name": "Agent Control Center", "short_name": "Control Center", "start_url": "/", "display": "standalone", "background_color": "#f3f5f8", "theme_color": "#14243a", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

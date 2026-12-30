@@ -1,0 +1,45 @@
+import type { AttentionItem, AttentionKind, Session } from './types'
+
+const baseScore: Record<AttentionKind, number> = {
+  security: 100, scope_violation: 80, permission: 70, decision: 66, conflict: 60, stuck: 50, review: 30, merge: 26, awareness: 10,
+}
+const kindReason: Record<AttentionKind, string> = {
+  security: 'security risk', scope_violation: 'outside the scope', permission: 'needs permission', decision: 'needs a decision', conflict: 'two sessions collide',
+  stuck: 'may be stuck', review: 'ready to review', merge: 'ready to merge', awareness: 'for your information',
+}
+
+export type Priority = { score: number; reasons: string[] }
+
+/** Older cards rise slowly, so a quiet low card is not forgotten. */
+const agingPoints = (ageMs: number) => Math.min(30, Math.floor(ageMs / 60_000 / 10))
+
+export function priorityOf(card: AttentionItem, session: Session | undefined, now: number): Priority {
+  const kind = card.scopeNote ? 'scope_violation' : card.kind
+  const reasons = [kindReason[kind]]
+  let score = baseScore[kind]
+  if (card.blocking) { score += 12; reasons.push('work is stopped') }
+  if (card.relatedSessions.length) { score += Math.min(12, card.relatedSessions.length * 4); reasons.push(`touches ${card.relatedSessions.length} other sessions`) }
+  if (session?.pinned) { score += 10; reasons.push('pinned') }
+  if (card.confidence === 'inferred') score -= 6
+  const aging = agingPoints(now - card.createdAt)
+  if (aging >= 3) reasons.push(`waits ${formatAge(now - card.createdAt)}`)
+  return { score: score + aging, reasons }
+}
+
+export function formatAge(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000))
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes} min`
+  if (minutes < 48 * 60) return `${Math.floor(minutes / 60)} h`
+  return `${Math.floor(minutes / 1440)} d`
+}
+
+const openStates = new Set(['new', 'presented', 'deferred', 'sending', 'acknowledged', 'failed', 'uncertain'])
+export const isOpen = (card: AttentionItem) => openStates.has(card.state)
+export const isWaitingForHuman = (card: AttentionItem, now: number) => isOpen(card) && card.state !== 'sending' && card.state !== 'acknowledged' && (card.snoozedUntil ?? 0) <= now
+
+export function sortCards(cards: AttentionItem[], sessions: Map<string, Session>, now: number): { card: AttentionItem; priority: Priority }[] {
+  return cards
+    .map(card => ({ card, priority: priorityOf(card, sessions.get(card.sessionId), now) }))
+    .sort((a, b) => b.priority.score - a.priority.score || a.card.createdAt - b.card.createdAt || a.card.id.localeCompare(b.card.id))
+}

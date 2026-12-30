@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "target": "ES2023", "lib": ["ES2023", "DOM", "DOM.Iterable"], "module": "ESNext", "moduleResolution": "bundler",
+    "strict": true, "noUncheckedIndexedAccess": true, "skipLibCheck": true, "noEmit": true, "jsx": "react-jsx",
+    "allowImportingTsExtensions": true, "resolveJsonModule": true, "types": ["node"]
+  },
+  "include": ["packages/*/src", "tests", "packages/desktop-plugin/control-center/hooks/scope-match.ts"],
+  "exclude": ["packages/desktop-plugin/control-center/hooks/register.ts"]
+}
