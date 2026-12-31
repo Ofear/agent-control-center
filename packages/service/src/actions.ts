@@ -72,6 +72,7 @@ export class ActionRouter {
   private findProblem(session: Session, card: AttentionItem | undefined, input: SubmitInput): SubmitResult | null {
     if (card) {
       if (!isOpen(card)) return refuse('stale', `This card is closed: ${card.stateNote || card.state}`)
+      if (card.state === 'acknowledged') return refuse('stale', 'Claude already has an answer to this.')
       if (card.revision !== input.revision) return refuse('stale', 'The card changed while you looked at it. Read it again.')
       if (card.scopeRevision !== (this.engine.scopes.get(session.id)?.revision ?? 0) && ['decision', 'scope_violation'].includes(card.kind)) return refuse('stale', 'The scope changed while you looked at this card.')
       if (card.requestId === null && card.kind === 'decision' && card.turnId !== session.turnId) return refuse('stale', 'The session already moved on.')

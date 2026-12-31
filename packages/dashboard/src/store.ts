@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { Action, AttentionItem, Health, Settings } from '@acc/core'
 import type { FolderInfo, Patch, ProjectMap, SessionView } from '@acc/service/src/engine'
 import type { BridgeState } from '@acc/service/src/bridge-install'
+import { isPhone, phoneName } from './device'
 
 export type AppState = {
   mode: 'real' | 'fixtures'
@@ -25,6 +26,9 @@ const tell = () => listeners.forEach(listener => listener())
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 
 export const useApp = () => useSyncExternalStore(subscribe, () => state)
+/** True when this device has no key, or its key was removed. */
+let isLoggedOut = false
+export const useIsLoggedOut = () => useSyncExternalStore(subscribe, () => isLoggedOut)
 export const useLoadError = () => useSyncExternalStore(subscribe, () => loadError)
 export const setState = (change: Partial<AppState>) => { if (state) { state = { ...state, ...change }; tell() } }
 
@@ -32,8 +36,12 @@ export const setState = (change: Partial<AppState>) => { if (state) { state = { 
 const keyName = 'control-center-key'
 const headers = () => ({ 'x-control-center': localStorage.getItem(keyName) ?? '' })
 
+const noAnswer = isPhone ? 'The computer does not answer. It must be on, with the Control Center open and Tailscale on. Tailscale must also be on here.' : 'The program does not answer.'
+class NoAccess extends Error {}
+
 async function read<T>(response: Response): Promise<T> {
-  const body = await response.json()
+  const body = await response.json().catch(() => ({ error: noAnswer }))
+  if (response.status === 401) throw new NoAccess(body.error)
   if (!response.ok) throw new Error(body.error)
   return body
 }
@@ -41,12 +49,17 @@ export const get = async <T,>(path: string) => read<T>(await fetch(path, { heade
 export const post = async <T = { ok: boolean }>(path: string, body: unknown = {}) => read<T>(await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers() }, body: JSON.stringify(body) }))
 
 /** The start link has a code that works one time. It is changed for the key. */
+let codeProblem = ''
+export const readCodeProblem = () => codeProblem
 export async function logIn() {
   const code = new URLSearchParams(location.search).get('code')
   if (!code) return
   history.replaceState(null, '', '/')
-  const reply = await post<{ key: string }>('/local/login', { code }).catch(() => null)
-  if (reply) localStorage.setItem(keyName, reply.key)
+  await logInWith(code).catch(error => { codeProblem = error.message })
+}
+export async function logInWith(code: string) {
+  const { key } = await post<{ key: string }>('/local/login', { code, name: phoneName() })
+  localStorage.setItem(keyName, key)
 }
 
 export async function saveExport() {
@@ -67,8 +80,11 @@ export async function load() {
     const data = await get<any>('/api/state')
     state = { ...data, sessions: byId(data.sessions), cards: byId(data.cards), actions: byId(data.actions), maps: new Map(data.maps.map((map: ProjectMap) => [map.project.id, map])), isOnline: true }
     loadError = ''
+    isLoggedOut = false
   } catch (error) {
     loadError = (error as Error).message
+    isLoggedOut = error instanceof NoAccess
+    if (isLoggedOut && isPhone) state = null
   }
   const patches = early ?? []
   early = null
@@ -113,10 +129,16 @@ export async function connect() {
   }
 }
 
+/** The program writes something at least every 20 seconds. Without this check, a phone that lost its network would show old data as new. */
+const firstAnswer = 8000
+const longestSilence = 45_000
+
 /** Reads the live changes until the connection ends or the tab is hidden or shown. */
 async function readStream() {
   const stop = new AbortController()
-  const onChange = () => stop.abort()
+  let hasTabChanged = false
+  const onChange = () => { hasTabChanged = true; stop.abort() }
+  let silence = setTimeout(() => stop.abort(), firstAnswer)
   document.addEventListener('visibilitychange', onChange)
   try {
     const response = await fetch('/api/stream', { headers: headers(), signal: stop.signal })
@@ -124,14 +146,18 @@ async function readStream() {
     if (!response.ok) throw new Error('No access')
     let rest = ''
     for await (const text of response.body!.pipeThrough(new TextDecoderStream()) as unknown as AsyncIterable<string>) {
+      clearTimeout(silence)
+      silence = setTimeout(() => stop.abort(), longestSilence)
       const parts = (rest + text).split('\n\n')
       rest = parts.pop()!
       for (const part of parts) if (part.startsWith('data: ')) applyPatches(JSON.parse(part.slice(6)))
     }
   } catch { /* The program is closed, the key is wrong, or the tab changed. */ } finally {
+    clearTimeout(silence)
     document.removeEventListener('visibilitychange', onChange)
   }
-  if (stop.signal.aborted) return
+  if (hasTabChanged) return
+  if (!state && !loadError) { loadError = noAnswer; tell() }
   setState({ isOnline: false })
   await pause(2000)
 }

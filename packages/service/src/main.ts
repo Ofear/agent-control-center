@@ -13,7 +13,9 @@ import { Database } from './database'
 import { Engine } from './engine'
 import { findPlace, isHomeOrAbove, readPullRequest, readWorkState } from './git'
 import { createApp, syncBridge, type AppParts, type SyncBody } from './http'
+import { PhoneNews } from './phone-news'
 import { Summaries } from './summaries'
+import { PhoneAccess } from './tailscale'
 
 declare const ACC_VERSION: string
 const here = dirname(fileURLToPath(import.meta.url))
@@ -78,6 +80,7 @@ async function main() {
   const router = new ActionRouter(engine)
   const summaries = new Summaries(engine, findClaude)
   const installer = new BridgeInstaller(dataDir, modSource)
+  const phoneNews = new PhoneNews(engine, auth)
   let snapshots: SessionSnapshot[] = []
   const written = new Map<string, string>()
   const health = (): Health[] => [...engine.adapter.health(), bridgeHealth(), ...summaries.health()]
@@ -124,7 +127,7 @@ async function main() {
   if (!isExample) engine.on('scope', writeConfig)
 
   const stop = () => { db.close(); process.exit(0) }
-  const parts: AppParts = { engine, router, auth, installer, webDir: join(here, 'web'), mode: isExample ? 'fixtures' : 'real', version: ACC_VERSION, status, refresh, port: () => port, stop }
+  const parts: AppParts = { engine, router, auth, installer, phoneAccess: new PhoneAccess(port), phoneNews, webDir: join(here, 'web'), mode: isExample ? 'fixtures' : 'real', version: ACC_VERSION, status, refresh, port: () => port, stop }
   const server = createApp(parts)
   server.on('error', error => { console.error(`The dashboard cannot start: ${error.message}`); process.exit(1) })
   await new Promise<void>(resolve => server.listen(port, '127.0.0.1', resolve))
@@ -144,6 +147,7 @@ async function main() {
   }
   repeat(1000, () => { router.checkTimeouts(); engine.refreshConnections() })
   repeat(30_000, () => engine.checkSilence())
+  repeat(2000, () => phoneNews.check())
   const forgetOld = () => { const time = Date.now() - engine.settings.retentionDays * 86_400_000; engine.forgetOld(time); router.forgetActions(time) }
   forgetOld()
   repeat(3_600_000, forgetOld)

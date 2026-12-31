@@ -15,5 +15,5 @@ await build({
   define: { ACC_VERSION: JSON.stringify(version) },
   banner: { js: "import { createRequire as accRequire } from 'node:module'; const require = accRequire(import.meta.url);" },
 })
-cpSync(join(root, 'packages/desktop-plugin'), join(dist, 'claude-plugin'), { recursive: true, filter: path => !path.includes(`${join('.claude-plugin', 'types')}`) && !path.endsWith('tsconfig.json') })
+cpSync(join(root, 'packages/desktop-plugin'), join(dist, 'claude-plugin'), { recursive: true, filter: path => !path.includes(`${join('.claude-plugin', 'types')}`) && !path.endsWith('tsconfig.json') && !path.endsWith('.test.tsx') })
 console.log(`Built version ${version} in dist/`)

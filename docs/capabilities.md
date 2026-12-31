@@ -21,6 +21,8 @@ The real Desktop tests ran before the review fixes. After the fixes, the newest 
 | Ask before a shell command | not tested by hand | yes, also in bypass mode (real engine) | no | no | no |
 | Open the session | **yes (real Desktop)** | with `claude --desktop --resume` (from the docs, not tested) | same | not tested | no |
 
+**Phone:** checked on 2026-12-30 with a phone-size Chromium that comes through https, as with Tailscale (`tests/browser/phone.spec.ts`), with a stand-in for the `tailscale` program. A real message went through the message service of Google to a real Chrome on Linux and back. **Not tested yet:** the real Tailscale network, a real Android phone, an iPhone, and Tailscale on Windows and Mac.
+
 ## How each part is done
 
 | Part | Way | Documented? |
@@ -32,6 +34,7 @@ The real Desktop tests ran before the review fixes. After the fixes, the newest 
 | Open any other session | `claude --desktop --resume <id>` | yes: code.claude.com/docs/en/desktop |
 | Desktop id of a session | `CLAUDE_CODE_HOST_SESSION_ID` in the session, or the Desktop file of the session | **no** |
 | Names, pins and archive state of the sidebar | the files in `claude-code-sessions` in the data folder of Claude Desktop. Read only. Checked on Linux with real files, and with made-up files in the Windows folders. The Mac folder is not tested | **no** |
+| Use it on a phone | Tailscale Serve (`tailscale serve --bg --https=<port>`), an installable page, Web Push | yes: tailscale.com/kb/1242, RFC 8291, RFC 8292 |
 | Install the mod | `extraKnownMarketplaces` and `enabledPlugins` in the Claude settings | yes |
 | Install from GitHub, start and stop the page from a chat | plugin with the program inside, `/control-center`, `$.process.run` | yes, with the real Claude Code program and a local copy of the repository (`tests/engine/plugin.test.ts`) |
 
@@ -39,7 +42,7 @@ If the link or the id changes, only "Open in Claude" stops working. If the files
 
 ## Can the page live inside Claude Desktop?
 
-A mod can draw a small pane, but only in one session, with simple text and buttons. It cannot show a map of 500 sessions. So the page is a local web page. You can open it in the Browser pane of Claude Desktop. The mod adds the command `/control-center`, which shows the address.
+Partly. The mod draws its own tab, "Control Center", next to each chat of Claude Desktop. It shows the waiting chats with buttons and a text field, the last active chats, and the results. A tab can draw colored boxes, text, buttons and fields, but it cannot load a web page. So the map, the filters, the scope and the settings stay on the big page. A question with several parts is answered in its chat or on the big page.
 
 ## Try it again
 

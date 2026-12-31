@@ -18,13 +18,20 @@
 15. **Home before the map.** The first version opened on the map, with fixed lists on both sides. With real chats nothing stood out (2026-12-30). Now Home answers one question first: what waits for me? Yellow is used only for that.
 16. **Text from agents is formatted, but never HTML.** `Markdown.tsx` makes React elements only. Links open only for `https`.
 17. **A plugin that holds the whole program.** The user wanted to install it from GitHub and not carry a zip (2026-12-30). `plugin/` holds the mod and the built program, so an install needs no build. It is made by `npm run package` and it is in Git, because Claude copies that folder as it is.
-18. **The page starts only when the user asks.** `/control-center` starts it without a window. It does not start by itself with each chat. It does not get the session values of the chat (`CLAUDE*`, and `ANTHROPIC_*` in Claude Desktop), because it lives longer than the chat.
+18. **The program starts without a window.** Until version 0.4.0 it started only with `/control-center`. Since 0.5.0 the tab starts it (see 26). It does not get the session values of the chat (`CLAUDE*`, and `ANTHROPIC_*` in Claude Desktop), because it lives longer than the chat.
 19. **The login link is for the user only.** The command marks its text as "display only", so the link does not go to the model.
 20. **An own reader for chat files.** The Agent SDK has a closed license, so a public plugin must not hold a copy of it. `transcripts.ts` reads only the end of a file, so it is also faster. On 276 real chats it found every message that the SDK found. The SDK is used only in the tests.
+21. **The phone uses the same page, not a second app.** The user asked for an app on the phone (2026-12-30). The page can be installed, so there is one code for all devices, and no app store.
+22. **Tailscale brings the phone in.** The program still listens only on 127.0.0.1. Tailscale gives a private way in from everywhere, and the https that an installed app and its messages need. Normal Wi-Fi without https would show the key to others in the network, and the phone would not install the page. The page asks Tailscale to share only its own port, and does not touch other shared pages.
+23. **Each phone has its own key.** So one phone can be removed. The key of the browser on the computer never goes to a phone.
+24. **The phone hears about a chat after 10 seconds.** An answer at the computer in this time means no message. The messages use the open Web Push standard. The code is short and is tested with the example of the standard (RFC 8291), so it needs no package.
+25. **The worker file runs only on the phone.** It opens the app also when the computer is off. The page on the computer works as before.
+26. **A tab inside Claude Desktop.** The user installed the plugin, started Claude and saw nothing (2026-12-31). Now a tab opens by itself, one time in each chat, and the program starts when the tab is drawn. So `claude -p` and terminal chats start nothing. After `stop`, new chats open no tab until the user types the command again. The tab asks the program every 2 seconds and is drawn again only when something changed, so typed text stays. A card opens only by a press, and after an answer the tab shows all chats again, so a double click cannot answer another chat.
+27. **The tab has the look of the page.** The first tab was plain boxes with thin lines, and the user did not like it (2026-12-31). A tab cannot load the page, its style file or its font. It can draw boxes with any color, big text and columns. So the tab uses the same yellow and red cards, the same order and the same groups. The weaker cards are a thin yellow over the background of Claude, so they fit light and dark.
 
 ## Not built
 
 - A second way that takes over sessions with the SDK. The mod works on the real sessions, so it is not needed.
-- Android, Codex, voice: phase 5 of the plan. Dictation tools such as Wispr Flow can type into the answer box.
+- Codex, voice: phase 5 of the plan. Dictation tools such as Wispr Flow can type into the answer box.
 - Merge from the page. It shows a link to the pull request.
 - Automatic answers by rules.

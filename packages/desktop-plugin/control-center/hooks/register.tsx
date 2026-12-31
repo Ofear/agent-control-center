@@ -1,12 +1,18 @@
 import type { Register } from 'claude-code'
 import { isReadOnlyCommand, judgePath, pathInRoot, type ScopePolicy } from './scope-match'
+import { drawTab, followChats, markClosed, startOnce, startProgram, tabId, type Program } from './tab'
 
 type Config = { url: string; token: string; roots: string[] }
 type Result = { id: string; ok: boolean; error: string }
 type Waiting = { answer: (reply: any) => void; answeredHere: boolean }
 
-const pane = 'control-center'
 const tickMs = 1000
+const tabTickMs = 2000
+/** Saved when the user typed "stop": new chats then open no tab, until the user types /control-center again. */
+const offKey = 'is-off'
+/** The chats where the user closed the tab, the newest last. */
+const closedKey = 'closed-chats'
+const maxClosed = 200
 const slowTicks = 10
 const maxQueue = 500
 const maxPerCall = 50
@@ -29,6 +35,9 @@ let lastAsk = ''
 let planPath = ''
 let queue: unknown[] = []
 let results: Result[] = []
+let isTabOpen = false
+let hasOpenedTab = false
+let isTabNew = true
 const received = new Set<string>()
 const waiting = new Map<string, Waiting>()
 
@@ -237,13 +246,57 @@ async function findProgram($: any): Promise<string | null> {
   return (await $.fs.stat(file).catch(() => null)) ? file : null
 }
 
-async function runProgram($: any, file: string, option: string): Promise<string> {
+async function runProgram($: any, file: string, options: string[]): Promise<{ ok: boolean; text: string }> {
   const missing = 'Agent Control Center needs Node.js 22.13 or newer. Install it from https://nodejs.org, start Claude again, and type /control-center.'
   const node = await $.process.run(['node', '--version']).catch(() => null)
   const [major = 0, minor = 0] = (node?.stdout ?? '').trim().replace('v', '').split('.').map(Number)
-  if (major < 22 || (major === 22 && minor < 13)) return missing
-  const { exitCode, stdout, stderr } = await $.process.run(['node', file, option], { timeoutMs: 40_000 })
-  return (exitCode === 0 ? stdout : stderr).trim()
+  if (major < 22 || (major === 22 && minor < 13)) return { ok: false, text: missing }
+  try {
+    const { exitCode, stdout, stderr } = await $.process.run(['node', file, ...options], { timeoutMs: 40_000 })
+    return { ok: exitCode === 0, text: (exitCode === 0 ? stdout : stderr).trim() }
+  } catch (error) {
+    return { ok: false, text: `Agent Control Center did not start: ${String(error)}` }
+  }
+}
+
+const isProgramThere = async ($: any): Promise<boolean> => config !== null && (await $.http.fetch(`${config.url}/health`, { timeoutMs: 4000 }).then((response: any) => response.ok, () => false))
+
+/** What the tab needs from this file. An empty text means that it worked. */
+function programFor($: any): Program {
+  const run = async (options: string[]) => {
+    const file = await findProgram($)
+    if (!file) return (await isProgramThere($)) ? '' : 'Start the Agent Control Center program on this computer first.'
+    const { ok, text } = await runProgram($, file, options)
+    await readConfig($)
+    ticksToSkip = 0
+    return ok ? '' : text
+  }
+  const start = async () => {
+    await $.store.set(offKey, false).catch(() => {})
+    return run(['--background', '--no-open'])
+  }
+  const openPage = async () => ((await findProgram($)) ? run(['--background']) : `Open this address in your browser: ${config?.url}`)
+  return { config, sessionId, start, openPage }
+}
+
+async function openTab($: any): Promise<boolean> {
+  hasOpenedTab = true
+  const opened = await $.ui.open({ id: tabId, title: 'Control Center' }).catch(() => ({ isPlaced: false }))
+  return opened.isPlaced
+}
+
+const isOff = async ($: any): Promise<boolean> => (await $.store.get(offKey).catch(() => false)) === true
+const readClosedChats = async ($: any): Promise<string[]> => (await $.store.get(closedKey).catch(() => null)) ?? []
+
+async function rememberClosed($: any, isClosed: boolean) {
+  const others = (await readClosedChats($)).filter(id => id !== sessionId)
+  await $.store.set(closedKey, isClosed ? [...others, sessionId].slice(-maxClosed) : others).catch(() => {})
+}
+
+/** The tab opens by itself one time in each chat of Claude Desktop. After the user closes it, it stays closed in that chat. */
+async function openTabInDesktop($: any) {
+  if (entrypoint !== 'claude-desktop' || hasOpenedTab || (await isOff($)) || (await readClosedChats($)).includes(sessionId)) return
+  await openTab($)
 }
 
 const isEnforcing = () => policy?.mode === 'enforce'
@@ -258,7 +311,9 @@ export const register: Register = on => {
     await readConfig($)
     await followSession($)
     $.clock.every(tickMs, () => tick($))
-    await $.command.register({ name: 'control-center', description: 'Open the page with all your Claude chats. "stop" closes it.' })
+    await $.command.register({ name: 'control-center', description: 'Show all your Claude chats. "stop" closes the program.' })
+    $.clock.every(tabTickMs, () => { if (isTabOpen) return followChats($, programFor($)) })
+    void openTabInDesktop($)
     void sync($)
     return next(e)
   })
@@ -320,27 +375,44 @@ export const register: Register = on => {
   on('tool.check', { tool: 'PowerShell' }, ($, e, next) => checkCommand($, e, next)).catch(($, e, next) => (isEnforcing() ? { decision: 'ask' } : next(e)))
 
   on('command.run', { command: 'control-center' }, async ($, e) => {
+    const isStop = e.args.trim() === 'stop'
+    await $.store.set(offKey, isStop).catch(() => {})
     const program = await findProgram($)
+    if (isStop) {
+      const text = program ? (await runProgram($, program, ['--stop'])).text : 'Close the window of the program to stop it.'
+      if (program) markClosed()
+      await $.ui.close({ id: tabId }).catch(() => {})
+      return { text, isTextDisplayOnly: true as const }
+    }
+    await rememberClosed($, false)
+    await readConfig($)
+    const isTabWanted = entrypoint === 'claude-desktop' || !program
+    if (isTabWanted && (await openTab($))) {
+      void startProgram($, () => programFor($))
+      return { text: 'The Control Center tab is open.', isTextDisplayOnly: true as const }
+    }
     if (program) {
-      const text = await runProgram($, program, e.args.trim() === 'stop' ? '--stop' : '--background').catch(error => `Agent Control Center did not start: ${String(error)}`)
+      const { text } = await runProgram($, program, ['--background'])
       await readConfig($)
       ticksToSkip = 0
       return { text, isTextDisplayOnly: true as const }
     }
-    await readConfig($)
-    await $.ui.open({ id: pane, title: 'Control Center' })
     if (!config) return { text: 'Agent Control Center is not set up on this computer.' }
     return { text: isAllowed ? `Dashboard: ${config.url}` : `This folder is not on your list. Add it in the dashboard: ${config.url}` }
   })
 
-  on('ui.render', { component: 'Pane', requestId: pane }, async ($, e) => {
-    const { Box, Text } = $.ui.resolve(e)
-    return (
-      <Box flexDirection="column" gap={1}>
-        <Text>{isConnected ? 'Connected' : isAllowed ? 'The dashboard is closed. Events are kept until it starts.' : 'This folder is not on your list.'}</Text>
-        <Text>Scope rule: {policy?.mode ?? 'none'}</Text>
-        {config && <Text>Dashboard: {config.url}</Text>}
-      </Box>
-    )
+  on('ui.close', { id: tabId }, async ($, e, next) => {
+    const closed = await next(e)
+    isTabOpen = false
+    if (e.origin.kind === 'person') await rememberClosed($, true)
+    return closed
+  })
+
+  on('ui.render', { component: 'Pane', requestId: tabId }, async ($, e) => {
+    isTabOpen = true
+    if (isTabNew && (await isOff($))) markClosed()
+    else void startOnce($, () => programFor($))
+    isTabNew = false
+    return drawTab($, e, () => programFor($))
   })
 }

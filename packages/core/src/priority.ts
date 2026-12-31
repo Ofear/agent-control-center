@@ -8,6 +8,11 @@ const kindReason: Record<AttentionKind, string> = {
   stuck: 'may be stuck', review: 'ready to review', merge: 'ready to merge', awareness: 'for your information',
 }
 
+export const kindNames: Record<AttentionKind, string> = {
+  security: 'Security', scope_violation: 'Outside the scope', permission: 'Permission', decision: 'Decision', conflict: 'Conflict',
+  stuck: 'Maybe stuck', review: 'Review', merge: 'Merge', awareness: 'For your information',
+}
+
 export type Priority = { score: number; reasons: string[] }
 
 /** Older cards rise slowly, so a quiet low card is not forgotten. */
@@ -35,6 +40,15 @@ export function formatAge(ms: number): string {
 }
 
 const openStates = new Set(['new', 'presented', 'deferred', 'sending', 'acknowledged', 'failed', 'uncertain'])
+/** Cards that ask the user for something. The others are results to look at. */
+export const isAsk = (card: AttentionItem) => !['review', 'merge', 'awareness'].includes(card.scopeNote ? 'scope_violation' : card.kind)
+
+export function isQuietTime(from: string, to: string, at = new Date()): boolean {
+  if (!from || !to) return false
+  const time = at.toTimeString().slice(0, 5)
+  return from <= to ? time >= from && time < to : time >= from || time < to
+}
+
 export const isOpen = (card: AttentionItem) => openStates.has(card.state)
 export const isWaitingForHuman = (card: AttentionItem, now: number) => isOpen(card) && card.state !== 'sending' && card.state !== 'acknowledged' && (card.snoozedUntil ?? 0) <= now
 

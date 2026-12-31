@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { AppState } from './store'
 import { get, post, saveExport, setState } from './store'
+import { isPhone, isTouch } from './device'
+import { PhoneSettings } from './PhoneSettings'
 import { Age, Problem, Section } from './ui'
 
 export function SettingsPanel({ app, onClose }: { app: AppState; onClose: () => void }) {
@@ -17,11 +19,12 @@ export function SettingsPanel({ app, onClose }: { app: AppState; onClose: () => 
         <div className="line"><h2>Settings</h2><button className="button" onClick={onClose} autoFocus>Close</button></div>
         <Problem text={problem} />
         <Section title="Connections"><ul className="facts-list">{app.status.health.map(item => <li key={item.id}><span>{item.ok ? '✓' : '⚠'} {item.label}</span> {item.detail}</li>)}<li><span>Last update</span> <Age at={app.status.lastSync} /></li></ul></Section>
+        <PhoneSettings />
         {app.mode === 'real' && <Bridge app={app} onProblem={setProblem} />}
         {app.mode === 'real' && <Folders app={app} onSave={roots => save({ approvedRoots: roots })} />}
         <Section title="Attention">
           <label className="field">Open a card by itself<select value={settings.autoOpen} onChange={event => save({ autoOpen: event.target.value })}><option value="off">Never</option><option value="urgent">When work is stopped</option><option value="all">For every card</option></select></label>
-          <label className="field">Show system messages<input type="checkbox" checked={settings.notifications} onChange={event => askNotifications(event.target.checked)} /></label>
+          {!isPhone && <label className="field">Show system messages<input type="checkbox" checked={settings.notifications} onChange={event => askNotifications(event.target.checked)} /></label>}
           <label className="field">Quiet from<input type="time" defaultValue={settings.quietFrom} onBlur={event => save({ quietFrom: event.target.value })} /> to <input type="time" defaultValue={settings.quietTo} onBlur={event => save({ quietTo: event.target.value })} aria-label="Quiet to" /></label>
           <NumberField label="Make a card after this many quiet minutes" value={settings.stuckMinutes} onSave={stuckMinutes => save({ stuckMinutes })} />
         </Section>
@@ -36,7 +39,7 @@ export function SettingsPanel({ app, onClose }: { app: AppState; onClose: () => 
           <p><button className="link" onClick={() => void saveExport()}>Save all data as a file</button></p>
         </Section>
         <Audit />
-        <p className="hint">Version {app.version}. Keys: J and K move, 1 to 9 choose, S later, O open in Claude, F one by one, / search, Esc close.</p>
+        <p className="hint">Version {app.version}.{!isTouch && ' Keys: J and K move, 1 to 9 choose, S later, O open in Claude, F one by one, / search, Esc close.'}</p>
       </div>
     </div>
   )

@@ -78,6 +78,12 @@ describe.skipIf(!hasClaude || process.platform === 'win32')('the plugin from Git
     await session.stop()
   })
 
+  test('the tests of the tab pass in the real plugin engine', async () => {
+    const { stdout, stderr } = await promisify(execFile)(findClaude(), ['plugin', 'test', join(root, 'packages/desktop-plugin/control-center')], { env })
+    expect(stdout + stderr).toMatch(/[1-9]\d* pass/)
+    expect(stdout + stderr).not.toContain('(fail)')
+  })
+
   test('"stop" closes the page', async () => {
     expect(await command('stop')).toContain('The page is closed.')
     expect(await health()).toBeNull()

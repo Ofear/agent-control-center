@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { AttentionItem } from '@acc/core'
+import { isQuietTime, type AttentionItem } from '@acc/core'
 import { CardSheet } from './CardSheet'
 import { isInList, matches, noFilters, queueOf, type Filters } from './filters'
 import { FilterBar } from './FilterBar'
@@ -10,7 +10,11 @@ import { SessionMap } from './SessionMap'
 import { SessionSheet } from './SessionSheet'
 import { SessionTable } from './SessionTable'
 import { SettingsPanel } from './SettingsPanel'
-import { post, useApp, useLoadError } from './store'
+import { isPhone } from './device'
+import { startPhone } from './phone'
+import { CodeForm, PhoneTips } from './PhoneStart'
+import { useBackButton } from './back-button'
+import { post, useApp, useIsLoggedOut, useLoadError } from './store'
 import { useMedia, useNow } from './ui'
 
 export type View = 'home' | 'table' | 'sessions' | 'impact' | 'focus'
@@ -20,6 +24,7 @@ const isTyping = () => document.activeElement?.matches('input, textarea, select,
 export function App() {
   const app = useApp()
   const error = useLoadError()
+  const isLoggedOut = useIsLoggedOut()
   const now = useNow(15_000)
   const [view, setView] = useState<View>('home')
   const [filters, setFilters] = useState<Filters>(noFilters)
@@ -54,7 +59,8 @@ export function App() {
     setCardId(item?.id ?? null)
     setSessionId(item?.sessionId ?? null)
     if (!item) return
-    if (item.state === 'new') void post('/api/card', { id: item.id, do: 'present' }).catch(() => {})
+    // A card that opened by itself while nobody looks is not seen yet, so the phone still gets a message.
+    if (item.state === 'new' && document.hasFocus()) void post('/api/card', { id: item.id, do: 'present' }).catch(() => {})
   }, [])
   const openSession = useCallback((id: string | null) => { setSessionId(id); setCardId(null); setView(current => (current === 'focus' ? 'home' : current)) }, [])
   /** After an answer the card is not in the line any more. Its old place then holds the next card. */
@@ -77,6 +83,14 @@ export function App() {
   useNotifications(queue, app?.sessions)
   useEffect(() => { document.title = asking.size ? `(${asking.size}) Agent Control Center` : 'Agent Control Center' }, [asking.size])
   useEffect(() => { if (view === 'focus' && !card && line[0]) openCard(line[0].card) }, [view, card, line, openCard])
+  /** A message on the phone brings the user to its card. */
+  const [wantedCard, setWantedCard] = useState(() => new URLSearchParams(location.search).get('card') ?? '')
+  useEffect(() => { if (location.search) history.replaceState(null, '', '/'); startPhone(id => { setShowSettings(false); if (id) setWantedCard(id); else { openSession(null); setView('home') } }) }, [openSession])
+  /** After a sleep, the app knows the new card only some moments later. */
+  const wanted = app?.cards.get(wantedCard)
+  useEffect(() => { if (wanted) { openCard(wanted); setWantedCard('') } }, [wanted, openCard])
+  const hasSheet = cardId !== null || sessionId !== null
+  useBackButton(Number(view !== 'home') + Number(hasSheet) + Number(showSettings), () => { if (showSettings) setShowSettings(false); else if (hasSheet || view === 'focus') openSession(null); else setView('home') })
   const side = useRef<HTMLElement>(null)
   useFocusMove(cardId ?? sessionId, side)
 
@@ -95,7 +109,7 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [step, putAway, sessionId, openSession, showSettings])
 
-  if (!app || !listed) return <main className="blank"><h1>Agent Control Center</h1><p>{error || 'Loading…'}</p></main>
+  if (!app || !listed) return <main className="blank"><h1>Agent Control Center</h1>{isPhone && isLoggedOut ? <CodeForm /> : <p>{error || 'Loading…'}</p>}</main>
 
   const broken = app.status.health.filter(item => !item.ok && item.id !== 'bridge')
   const selected = sessionId ? app.sessions.get(sessionId) : undefined
@@ -111,16 +125,17 @@ export function App() {
     <div className="app">
       <div className="page" inert={showSettings}>
       {app.mode === 'fixtures' && <div className="example-bar">EXAMPLE DATA. These sessions are made up. Nothing here goes to Claude.</div>}
+      {!app.isOnline && <p className="offline" role="status">{isPhone ? 'The computer does not answer. You see the last known state.' : 'No connection. The program is closed.'}</p>}
       <header className="top">
         <h1>Control Center</h1>
-        <nav aria-label="Views">{views.map(item => <button key={item.id} className={view === item.id ? 'tab on' : 'tab'} aria-pressed={view === item.id} onClick={() => setView(item.id)}>{item.label}</button>)}</nav>
+        <nav aria-label="Views">{views.map(item => <button key={item.id} className={view === item.id ? 'tab on' : 'tab'} aria-pressed={view === item.id} onClick={() => setView(item.id)}><ViewIcon view={item.id} />{item.label}</button>)}</nav>
         <input ref={search} className="search" type="search" placeholder="Search" aria-label="Search chats" title="Shortcut: /" value={filters.search} onChange={event => setFilters({ ...filters, search: event.target.value })} />
-        {!app.isOnline && <b className="bad">No connection. The program is closed.</b>}
         <button className="button" onClick={openSettings}>Settings{broken.length > 0 && <em className="count" title={broken.map(item => `${item.label}: ${item.detail}`).join('\n')}>{broken.length}</em>}</button>
       </header>
       {hasFilterBar && <FilterBar app={listed} filters={filters} onChange={setFilters} shown={shown} asking={asking} />}
       <div className={isFocus ? 'body focus' : sheet ? 'body split' : 'body'}>
         <main className="center" inert={sheet !== null && isNarrow && !isFocus}>
+          {view === 'home' && <PhoneTips />}
           {view === 'home' && <Home app={listed} shown={shown} queue={points} waiting={asking.size} search={filters.search} selectedCard={cardId} selected={sessionId} onCard={openCard} onSession={openSession} onSettings={openSettings} onFocus={() => setView('focus')} onAll={(status = '') => { setFilters({ ...noFilters, status }); setView('table') }} />}
           {view === 'sessions' && <SessionMap app={listed} shown={shown} queue={queue} isNarrow={isNarrow} selected={sessionId} onSelect={openSession} />}
           {view === 'impact' && <ImpactMap app={app} project={impactProject || selected?.projectId || ''} selected={sessionId} shown={shown} onSelect={openSession} onProject={setImpactProject} />}
@@ -136,6 +151,9 @@ export function App() {
   )
 }
 
+const iconLines: Partial<Record<View, string>> = { home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', table: 'M4 6h16M4 12h16M4 18h16', sessions: 'M4 4h7v7H4zM14 4h6v6h-6zM4 15h6v5H4zM14 14h6v6h-6z', impact: 'M5 5h5v5H5zM14 14h5v5h-5zM10 7.500h4a2.500 2.500 0 0 1 2.500 2.500v4' }
+const ViewIcon = ({ view }: { view: View }) => <svg className="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={iconLines[view]} /></svg>
+
 /** The keyboard follows the panel that opens, and goes back to the row when it closes. It never leaves a text box. */
 function useFocusMove(open: string | null, side: React.RefObject<HTMLElement | null>) {
   const before = useRef<HTMLElement | null>(null)
@@ -150,7 +168,7 @@ function useFocusMove(open: string | null, side: React.RefObject<HTMLElement | n
 /** Opens the top card by itself, but only when the user does nothing else at this moment. */
 function useAutoOpen(queue: ReturnType<typeof queueOf>, isBusy: boolean, open: (card: AttentionItem) => void) {
   const settings = useApp()?.settings
-  const mode = settings && !isQuiet(settings.quietFrom, settings.quietTo) ? settings.autoOpen : 'off'
+  const mode = settings && !isQuietTime(settings.quietFrom, settings.quietTo) ? settings.autoOpen : 'off'
   const seen = useRef(new Set<string>())
   useEffect(() => {
     const top = queue.find(item => !seen.current.has(item.card.id) && (mode === 'all' || item.card.blocking))
@@ -158,12 +176,6 @@ function useAutoOpen(queue: ReturnType<typeof queueOf>, isBusy: boolean, open: (
     seen.current.add(top.card.id)
     open(top.card)
   }, [queue, isBusy, mode, open])
-}
-
-function isQuiet(from: string, to: string): boolean {
-  if (!from || !to) return false
-  const time = new Date().toTimeString().slice(0, 5)
-  return from <= to ? time >= from && time < to : time >= from || time < to
 }
 
 const markOfCard = ({ card }: { card: AttentionItem }) => `${card.id}:${card.revision}`
@@ -178,7 +190,7 @@ function useNotifications(queue: ReturnType<typeof queueOf>, sessions: NonNullab
     const urgent = queue.filter(item => item.card.blocking)
     if (!known.current) { known.current = new Set(urgent.map(markOfCard)); return }
     const fresh = urgent.filter(item => !known.current!.has(markOfCard(item)))
-    const canTell = settings.notifications && 'Notification' in window && Notification.permission === 'granted' && !document.hasFocus() && !isQuiet(settings.quietFrom, settings.quietTo) && Date.now() - last.current > 30_000
+    const canTell = !isPhone && settings.notifications && 'Notification' in window && Notification.permission === 'granted' && !document.hasFocus() && !isQuietTime(settings.quietFrom, settings.quietTo) && Date.now() - last.current > 30_000
     if (!fresh.length || !canTell) return
     for (const item of fresh) known.current.add(markOfCard(item))
     last.current = Date.now()

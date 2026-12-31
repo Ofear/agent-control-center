@@ -44,7 +44,7 @@ export class ClaudeAdapter implements AgentAdapter {
   health(): Health[] {
     return [
       { id: 'claude-command', label: 'Live session list', ok: !this.commandError, detail: this.commandError || 'claude agents --json works' },
-      { id: 'claude-history', label: 'Old sessions', ok: !this.historyError, detail: this.historyError || 'The Claude Agent SDK reads them' },
+      { id: 'claude-history', label: 'Old sessions', ok: !this.historyError, detail: this.historyError || 'The chat files on this computer are read' },
       { id: 'claude-desktop', label: 'Claude Desktop list', ok: this.desktopCount > 0, detail: this.desktopCount ? `${this.desktopCount} sessions, with the same names as in Claude Desktop` : 'Not found. All sessions are shown.' },
     ]
   }

@@ -3,6 +3,7 @@
 A page on your own computer that shows all your Claude Code sessions.
 It collects their questions, and it sends your answer to the right session.
 You often do not need to open the chat.
+It also works as an app on your phone.
 
 ## Install it as a Claude plugin
 
@@ -16,18 +17,18 @@ You need **Node.js** 22.13 or newer (https://nodejs.org), **Git**, and Claude Co
 claude plugin install control-center --marketplace Ofear/agent-control-center
 ```
 
-Then start a **new** chat and type `/control-center`. The page opens in your browser. It shows the chats of this computer.
+Then start a **new** chat. In Claude Desktop the tab **Control Center** opens by itself next to the chat. It shows the chats that wait for you, with buttons for the answer, and the last active chats. Press **Open the big page** for the full page in your browser. In a terminal, type `/control-center` to open the page.
 
 | Command | What it does |
 |---|---|
-| `/control-center` | Starts the page if it does not run, and opens it |
-| `/control-center stop` | Closes the page. Claude goes on |
+| `/control-center` | Opens the tab in Claude Desktop. In a terminal it opens the page in the browser |
+| `/control-center stop` | Closes the program. Claude goes on. New chats open no tab until you type `/control-center` again |
 
-The page has no window. It runs until you type `stop` or turn off the computer. A chat that was open before the install needs a restart.
+You can close the tab. It stays closed in this chat. The program has no window. It starts with the first tab, and runs until you type `stop` or turn off the computer. A chat that was open before the install needs a restart.
 
 Did you use the zip before? First open its Settings, press **Remove the mod**, and close its window. Then run `claude plugin marketplace remove agent-control-center`, and install the plugin.
 
-**New version:** run these two lines. Then start a new chat and type `/control-center`. The new version replaces the old page.
+**New version:** run these two lines. Then start a new chat. The new version replaces the old one.
 
 ```bash
 claude plugin marketplace update agent-control-center
@@ -41,6 +42,24 @@ claude plugin update control-center@agent-control-center
 3. Open **Settings** and press **Install the mod**. The page shows the exact lines first. It saves a backup of your Claude settings.
 4. Start a **new** Claude session, or restart an old one. A session loads the mod only when it starts.
 
+## Use it on your phone
+
+The phone reaches your computer through **Tailscale** (https://tailscale.com/download). It is a private network between your own devices. It is free for personal use.
+
+1. Install Tailscale on the computer and on the phone. Use the same account.
+2. On the computer, open **Settings**, then **Phone**, and press **Turn on phone access**. Then press **Add a phone**.
+3. Point the camera of the phone at the picture and open the link. You can also type the address and the code.
+4. Press **Install the app**. On an iPhone: press **Share**, then **Add to Home Screen**. The app on the iPhone asks one time for a new code.
+5. Press **Turn on messages**. The phone then tells you when a chat waits for you.
+
+The computer must be on, with this page and Tailscale running. On the phone you see the same chats, and you can answer questions and send messages. "Open on the computer" opens the chat on the computer, not on the phone. With two computers you get two apps.
+
+**Who can open it:** only a device in your Tailscale network that also got a code from you. Each phone has its own key. Press **Remove** to end its access at once. A phone cannot make a code for another phone.
+
+**What leaves the computer:** a message goes through the message service of the phone's browser (Google, Apple or Mozilla). It is encrypted, so only your phone can read it. The first start also makes a normal https certificate for the name of your computer in Tailscale. Such names are in a public list.
+
+On Linux, Tailscale can say that you have no rights. Then run `sudo tailscale set --operator=$USER` one time.
+
 ## Good to know
 
 You see the same sessions as in the sidebar of Claude Desktop, plus terminal sessions that run now. The filter **List** in "All chats" also shows archived and old terminal sessions.
@@ -52,7 +71,7 @@ The page uses port 4870 (examples: 4871). To use another port, set `ACC_PORT` be
 In the zip, `check.cmd` (or `./start.sh --check`) shows what works on this computer. It changes nothing.
 `start-example.cmd` (or `./start.sh --fixtures`) shows 500 made-up sessions, so you can try everything.
 
-**Inside Claude Desktop:** you can open the login link in the Browser pane of Claude Desktop. In Edge or Chrome you can also install the page as an app.
+**Two places:** the tab in Claude Desktop is for quick answers. The big page also has the map, the filters, the scope and the settings. In Edge or Chrome you can also install the page as an app.
 
 ## What you can do
 
@@ -92,6 +111,7 @@ This is **not a full wall**. After you allow a shell command, it can change any 
 |---|---|---|
 | Folders that are read | all; you can pick only some | Settings |
 | Notes, last active chats and older chats on Home | 9, 10 and 12, then a "Show all" button | no |
+| Waiting cards in the tab of Claude Desktop | 4 rows, then a "Show all" button | no |
 | Sessions in the list | not archived in Claude Desktop, or running now | filter "List" |
 | Map of the project | made by itself for projects with a running session, but not for your whole home folder. When the home folder is a Git repository, each folder in it is its own project | button on the map |
 | Old events and closed points are kept | 30 days | Settings |
@@ -100,7 +120,9 @@ This is **not a full wall**. After you allow a shell command, it can change any 
 | Answers on the way per session | 1 | no |
 | Answer is "not clear" | after 20 seconds with no result | no |
 | Message is "not sent" | when the session does not take it in 30 seconds | no |
-| Login link | works one time, for 5 minutes | no |
+| Login link, and the code for a phone | works one time, for 5 minutes | no |
+| Message on the phone | after a chat waits for 10 seconds and nobody opened it on the page. Not in the quiet time. Chats at the same moment are one message. When the network fails, it tries again every 30 seconds, up to 20 times | quiet time in Settings |
+| "No connection" | when the program does not answer for 8 seconds, or says nothing for 45 seconds | no |
 | Events kept by the mod while the page is closed | the last 500 per session | no |
 | Code files read for the map | 4000 files, 300 KB each, 20 seconds | no |
 | Text kept per message | 20,000 letters | no |
@@ -109,9 +131,11 @@ This is **not a full wall**. After you allow a shell command, it can change any 
 
 ## Your data
 
-Everything is in `~/.agent-control-center` (Windows: `C:\Users\<you>\.agent-control-center`). The page works only on this computer. Texts that look like keys or passwords are hidden before they are saved. This finds the common forms, not all. Nothing goes to another service, except when you turn on AI summaries (Claude) or pull requests (GitHub).
+Everything is in `~/.agent-control-center` (Windows: `C:\Users\<you>\.agent-control-center`). The program works only on this computer, and on the phones that you add. Texts that look like keys or passwords are hidden before they are saved. This finds the common forms, not all. Nothing goes to another service, except when you turn on AI summaries (Claude), pull requests (GitHub) or messages on a phone (see "Use it on your phone").
 
 ## Remove it
+
+Did you use a phone? First press **Turn off phone access** in Settings, while Tailscale is on.
 
 **Plugin:** type `/control-center stop`. Then run `claude plugin uninstall control-center@agent-control-center` and `claude plugin marketplace remove agent-control-center`, or remove it on the Plugins page of Claude Desktop. Delete `~/.agent-control-center`.
 

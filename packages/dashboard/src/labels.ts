@@ -1,17 +1,17 @@
-import type { AttentionItem, AttentionKind, ComponentKind, Session } from '@acc/core'
+import { kindNames, type AttentionItem, type AttentionKind, type ComponentKind, type Session } from '@acc/core'
 
 export type Tone = 'run' | 'wait' | 'alert' | 'review' | 'merge' | 'calm' | 'danger'
 
 export const kindLabels: Record<AttentionKind, { label: string; tone: Tone }> = {
-  security: { label: 'Security', tone: 'danger' },
-  scope_violation: { label: 'Outside the scope', tone: 'danger' },
-  permission: { label: 'Permission', tone: 'alert' },
-  decision: { label: 'Decision', tone: 'alert' },
-  conflict: { label: 'Conflict', tone: 'alert' },
-  stuck: { label: 'Maybe stuck', tone: 'alert' },
-  review: { label: 'Review', tone: 'review' },
-  merge: { label: 'Merge', tone: 'merge' },
-  awareness: { label: 'For your information', tone: 'wait' },
+  security: { label: kindNames.security, tone: 'danger' },
+  scope_violation: { label: kindNames.scope_violation, tone: 'danger' },
+  permission: { label: kindNames.permission, tone: 'alert' },
+  decision: { label: kindNames.decision, tone: 'alert' },
+  conflict: { label: kindNames.conflict, tone: 'alert' },
+  stuck: { label: kindNames.stuck, tone: 'alert' },
+  review: { label: kindNames.review, tone: 'review' },
+  merge: { label: kindNames.merge, tone: 'merge' },
+  awareness: { label: kindNames.awareness, tone: 'wait' },
 }
 
 export const markOf = (card: AttentionItem) => kindLabels[card.scopeNote ? 'scope_violation' : card.kind]
@@ -53,4 +53,4 @@ export const placeText = (session: Session, maps: Map<string, { project: { label
 export const goalText = (session: Session) => (/^\/\S*$/.test(session.goal.trim()) ? '' : session.goal)
 
 /** These cards need an answer. The other cards are only something to look at. */
-export const isAsk = (card: AttentionItem) => !['review', 'merge', 'awareness'].includes(card.scopeNote ? 'scope_violation' : card.kind)
+export { isAsk } from '@acc/core'

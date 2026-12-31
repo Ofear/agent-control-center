@@ -8,8 +8,11 @@ import type { Auth } from './auth'
 import type { BridgeInstaller } from './bridge-install'
 import type { Engine, Patch } from './engine'
 import { readDiff } from './git'
+import type { PhoneNews } from './phone-news'
+import { tabView } from './tab'
+import type { PhoneAccess, PhoneAccessState } from './tailscale'
 
-export type AppParts = { engine: Engine; router: ActionRouter; auth: Auth; installer: BridgeInstaller; webDir: string; mode: 'real' | 'fixtures'; version: string; status: () => unknown; refresh: () => Promise<void>; port: () => number; stop: () => void }
+export type AppParts = { engine: Engine; router: ActionRouter; auth: Auth; installer: BridgeInstaller; phoneAccess: PhoneAccess; phoneNews: PhoneNews; webDir: string; mode: 'real' | 'fixtures'; version: string; status: () => unknown; refresh: () => Promise<void>; port: () => number; stop: () => void }
 type Context = { request: IncomingMessage; response: ServerResponse; url: URL; body: unknown }
 type Route = (context: Context) => unknown | Promise<unknown>
 
@@ -28,6 +31,11 @@ const scopeBody = z.object({ sessionId: z.string(), included: z.array(z.string()
 const settingsBody = z.object({ approvedRoots: z.array(z.string().min(1)).optional(), autoOpen: z.enum(['off', 'urgent', 'all']).optional(), quietFrom: z.string().optional(), quietTo: z.string().optional(), stuckMinutes: z.number().min(1).optional(), retentionDays: z.number().min(1).optional(), notifications: z.boolean().optional(), githubLinks: z.boolean().optional(), aiSummariesPerHour: z.number().min(0).optional() })
 const componentBody = z.object({ id: z.string().optional(), projectId: z.string(), label: z.string().min(1).max(80), kind: z.enum(['frontend', 'backend', 'database', 'rag', 'agents', 'voice', 'integration', 'auth', 'infra', 'tests', 'shared', 'docs', 'other']), patterns: globs, sensitive: z.boolean() })
 const edgeBody = z.object({ projectId: z.string(), from: z.string(), to: z.string(), remove: z.boolean().optional() })
+const loginBody = z.object({ code: z.string().max(200), name: z.string().min(1).max(60).optional() })
+const pushBody = z.object({ target: z.object({ endpoint: z.url({ protocol: /^https$/ }).max(2000), keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }) }).nullable() })
+const tabBody = z.object({ sessionId: z.string().min(1).max(100) })
+/** The tab inside Claude can do these things of the page. */
+const tabActions: Record<string, string> = { '/bridge/tab/answer': '/api/action', '/bridge/tab/card': '/api/card', '/bridge/tab/open': '/api/open' }
 const layoutBody = z.object({ id: z.string().max(300), value: z.unknown() })
 
 export function syncBridge({ engine, router }: Pick<AppParts, 'engine' | 'router'>, input: SyncBody) {
@@ -45,7 +53,18 @@ export function syncBridge({ engine, router }: Pick<AppParts, 'engine' | 'router
 }
 
 export function createApp(parts: AppParts): Server {
-  const { engine, router, auth } = parts
+  const { engine, router, auth, phoneAccess } = parts
+  /** Calls through Tailscale come with this address. It is kept, so the phone works again right after a restart. */
+  let phoneAddress = engine.db.get<{ address: string }>('settings', 'phone')?.address ?? ''
+  const phonesOf = (request: IncomingMessage, state: PhoneAccessState) => {
+    if (state.step === 'on') phoneAddress = state.address
+    if (state.step === 'ready') phoneAddress = ''
+    engine.db.put('settings', 'phone', { address: phoneAddress })
+    return { ...state, phones: auth.phones.map(({ id, name, addedAt, push }) => ({ id, name, addedAt, hasNews: push !== null })), ownId: auth.phoneOf(request)?.id ?? null, pushKey: auth.pushKeys.publicKey }
+  }
+  const tellProblem = (error: Error) => fail(400, error.message)
+  /** A lost phone must not let other devices in. */
+  const needComputer = (request: IncomingMessage) => { if (auth.phoneOf(request)) fail(403, 'Do this on the computer.') }
   const need = <T>(schema: z.ZodType<T>, body: unknown): T => {
     const result = schema.safeParse(body)
     if (!result.success) throw new HttpError(400, 'The request has a wrong shape.')
@@ -66,7 +85,8 @@ export function createApp(parts: AppParts): Server {
     },
     '/api/audit': () => engine.db.auditRows(),
     '/api/export': () => engine.db.exportAll(),
-    '/api/stream': context => stream(engine, context),
+    '/api/phones': async ({ request }) => phonesOf(request, await phoneAccess.read()),
+    '/api/stream': context => stream(engine, context, () => auth.isBrowser(context.request)),
   }
   const writes: Record<string, Route> = {
     '/api/action': ({ body }) => router.submit(need(actionBody, body)),
@@ -82,11 +102,19 @@ export function createApp(parts: AppParts): Server {
     '/api/component/remove': ({ body }) => { const { id } = need(z.object({ id: z.string() }), body); const component = engine.components.get(id) ?? fail(404, 'This part is not known.'); engine.components.delete(id); engine.db.remove('components', id); engine.saveEdges(component.projectId, (engine.edges.get(component.projectId) ?? []).filter(edge => edge.from !== id && edge.to !== id)); engine.sendMap(component.projectId); return { ok: true } },
     '/api/edge': ({ body }) => { const input = need(edgeBody, body); const others = (engine.edges.get(input.projectId) ?? []).filter(edge => edge.from !== input.from || edge.to !== input.to); engine.saveEdges(input.projectId, input.remove ? others : [...others, { from: input.from, to: input.to, kind: 'manual', confidence: 'verified', count: 1 }]); engine.sendMap(input.projectId); return { ok: true } },
     '/api/layout': ({ body }) => { const input = need(layoutBody, body); engine.db.put('layout', input.id, { id: input.id, value: input.value }); return { ok: true } },
+    '/api/phones/connect': async ({ request }) => { needComputer(request); const state = await phoneAccess.connect().catch(tellProblem); engine.db.audit('phone', '', 'Turned on phone access'); return phonesOf(request, state) },
+    '/api/phones/disconnect': async ({ request }) => { needComputer(request); const state = await phoneAccess.disconnect().catch(tellProblem); engine.db.audit('phone', '', 'Turned off phone access'); return phonesOf(request, state) },
+    '/api/phones/code': ({ request }) => { needComputer(request); const code = auth.newPhoneCode(); return { code, link: `${phoneAddress || fail(400, 'Phone access is off.')}/?code=${code}` } },
+    '/api/phones/remove': async ({ request, body }) => { auth.removePhone(need(z.object({ id: z.string() }), body).id); engine.db.audit('phone', '', 'Removed a phone'); return phonesOf(request, await phoneAccess.read()) },
+    '/api/phones/news': async ({ request, body }) => { const { target } = need(pushBody, body); const phone = auth.phoneOf(request) ?? fail(400, 'This works only on a phone.'); auth.setPush(phone.id, target); if (target && (await parts.phoneNews.tellOne(phone.id, { title: 'Messages are on', body: 'You get one when a chat waits for you.', cardId: '' })) !== 'sent') { auth.setPush(phone.id, null); fail(400, 'The message service of this phone did not take the test message. Try again.') } return phonesOf(request, await phoneAccess.read()) },
     '/api/bridge/install': () => { if (parts.mode === 'fixtures') fail(400, 'Not possible with example data.'); parts.installer.install(); engine.db.audit('bridge', '', 'Installed the Claude mod'); return parts.installer.state() },
     '/api/bridge/remove': () => { if (parts.mode === 'fixtures') fail(400, 'Not possible with example data.'); parts.installer.remove(); engine.db.audit('bridge', '', 'Removed the Claude mod'); return parts.installer.state() },
   }
 
-  const isKnownHost = (host: string | undefined) => [`127.0.0.1:${parts.port()}`, `localhost:${parts.port()}`].includes(host ?? '')
+  const ownAddresses = () => [`http://127.0.0.1:${parts.port()}`, `http://localhost:${parts.port()}`, phoneAddress].filter(Boolean)
+  const isKnownHost = (host: string | undefined) => ownAddresses().some(address => new URL(address).host === host)
+
+  const isFromPhone = (request: IncomingMessage) => phoneAddress !== '' && request.headers.host === new URL(phoneAddress).host
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
     const url = new URL(request.url ?? '/', 'http://localhost')
@@ -94,12 +122,18 @@ export function createApp(parts: AppParts): Server {
     if (url.pathname === '/health') return sendJson(response, { app: 'agent-control-center', mode: parts.mode, version: parts.version })
     if (url.pathname === '/local/code') { if (!auth.isLocal(request)) fail(401, 'No access.'); return sendJson(response, { code: auth.newCode() }) }
     if (url.pathname === '/local/stop') { if (!auth.isLocal(request)) fail(401, 'No access.'); response.on('finish', parts.stop); return sendJson(response, { ok: true }) }
-    if (url.pathname === '/local/login') { const key = auth.useCode(need(z.object({ code: z.string() }), await readBody(request)).code) ?? fail(401, 'This start link is old. Start the program again, or type /control-center in Claude.'); return sendJson(response, { key }) }
+    if (url.pathname === '/local/login') { const { code, name } = need(loginBody, await readBody(request)); const key = auth.useCode(code, name) ?? fail(401, isFromPhone(request) ? 'This code is wrong or too old, or it was used before. On the computer, press "Add a phone" again.' : 'This start link is old. Start the program again, or type /control-center in Claude.'); return sendJson(response, { key }) }
     if (url.pathname === '/bridge/sync') {
       if (request.method !== 'POST' || !auth.isBridge(request)) fail(401, 'No access.')
       const input = need(syncBody, await readBody(request))
       if (parts.mode === 'real') await engine.ensureSession({ nativeId: input.sessionId, cwd: input.cwd })
       return sendJson(response, syncBridge(parts, input) ?? fail(403, 'This folder is not approved.'))
+    }
+    if (url.pathname === '/bridge/tab' || tabActions[url.pathname]) {
+      if (request.method !== 'POST' || !auth.isBridge(request)) fail(401, 'No access.')
+      const body = await readBody(request)
+      if (url.pathname === '/bridge/tab') return sendJson(response, tabView(engine, need(tabBody, body).sessionId))
+      return sendJson(response, (await writes[tabActions[url.pathname]!]!({ request, response, url, body })) ?? { ok: true })
     }
     if (!url.pathname.startsWith('/api/')) return sendFile(parts.webDir, url.pathname, response)
     if (!auth.isBrowser(request)) fail(401, 'Please start the dashboard again: open its start file, or type /control-center in Claude.')
@@ -109,7 +143,7 @@ export function createApp(parts: AppParts): Server {
       return result === undefined ? undefined : sendJson(response, result)
     }
     const origin = request.headers.origin
-    if (request.method !== 'POST' || (origin && !isKnownHost(origin.replace(/^http:\/\//, '')))) fail(403, 'This request did not come from the dashboard.')
+    if (request.method !== 'POST' || (origin && !ownAddresses().includes(origin))) fail(403, 'This request did not come from the dashboard.')
     const route = writes[url.pathname] ?? fail(404, 'Unknown address.')
     sendJson(response, (await route({ request, response, url, body: await readBody(request) })) ?? { ok: true })
   }
@@ -151,12 +185,12 @@ function changeCard(engine: Engine, input: z.infer<typeof cardBody>) {
 }
 
 /** Sends changes to the browser. Many changes of the same thing in a short time become one. */
-function stream(engine: Engine, { request, response }: Context) {
+function stream(engine: Engine, { request, response }: Context, isAllowed: () => boolean) {
   response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
   response.write(': hello\n\n')
   const waiting = new Map<string, Patch>()
   const keep = (patch: Patch) => { const value = 'value' in patch ? (patch.value as any) : null; waiting.set(`${patch.type}:${value?.id ?? value?.project?.id ?? ''}`, patch) }
-  const flush = setInterval(() => { if (waiting.size) { response.write(`data: ${JSON.stringify([...waiting.values()])}\n\n`); waiting.clear() } }, 120)
+  const flush = setInterval(() => { if (!isAllowed()) return response.destroy(); if (waiting.size) { response.write(`data: ${JSON.stringify([...waiting.values()])}\n\n`); waiting.clear() } }, 120)
   const beat = setInterval(() => response.write(': beat\n\n'), 20_000)
   engine.on('patch', keep)
   request.on('close', () => { clearInterval(flush); clearInterval(beat); engine.off('patch', keep) })

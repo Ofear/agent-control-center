@@ -7,6 +7,7 @@ import { useDraft } from './drafts'
 import { sameQuestions } from './filters'
 import { branchText, cardStates, goalText, markOf, nameOf, placeText, stateOf } from './labels'
 import { LongText } from './Markdown'
+import { isPhone, isTouch, openWord } from './device'
 import { post, type AppState } from './store'
 import { Age, Mark, Problem, Section } from './ui'
 
@@ -23,6 +24,7 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
   const [problem, setProblem] = useState('')
   const [confirming, setConfirming] = useState<string | null>(null)
   const [isBusy, setBusy] = useState(false)
+  const [isOpened, setOpened] = useState(false)
   const keys = useRef(new Map<string, string>())
   const twins = useMemo(() => sameQuestions(card, app.cards, app.sessions), [card, app.cards, app.sessions])
   const [chosen, setChosen] = useState<Set<string>>(new Set())
@@ -59,7 +61,7 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
     }
     setBusy(false)
   }
-  const open = async () => { const result = await post('/api/open', { id: session.id }) as { ok: boolean; detail: string }; if (!result.ok) setProblem(result.detail) }
+  const open = async () => { const result = await post('/api/open', { id: session.id }) as { ok: boolean; detail: string }; setProblem(result.ok ? '' : result.detail); setOpened(result.ok) }
 
   return (
     <article className="sheet" aria-label="Open point">
@@ -76,16 +78,17 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
       {goalText(session) && <div className="asked"><h3>You asked for</h3><LongText text={goalText(session)} lines={3} /></div>}
 
       {!isClosed(card) && <div className="answers">
-        {isPermission && <button className="choice main" onClick={open} disabled={!session.capabilities.open}><b>Open it in Claude</b><span>{session.capabilities.open ? 'Only Claude can take this OK.' : 'This chat cannot be opened from here. Go to it in Claude.'}</span></button>}
+        {isPermission && <button className="choice main" onClick={open} disabled={!session.capabilities.open}><b>{isPhone ? openWord : 'Open it in Claude'}</b><span>{session.capabilities.open ? 'Only Claude can take this OK.' : 'This chat cannot be opened from here. Go to it in Claude.'}</span></button>}
         {card.options.map((option, index) => <Choice key={option.id} option={option} isBest={option.recommended && !(card.scopeNote && option.source === 'agent')} hotkey={index + 1} canReply={canReply} isBusy={isSending} isConfirming={confirming === option.id} onSend={confirmed => send({ optionId: option.id }, confirmed)} />)}
         {hasForm && <QuestionForm card={card} canReply={canReply} isBusy={isSending} onSend={answers => send({ answers })} />}
         {twins.length > 0 && canReply && <fieldset className="twins"><legend>{twins.length} other {twins.length === 1 ? 'session asks' : 'sessions ask'} the same. Send your answer there too:</legend>{twins.map(twin => <label key={twin.id}><input type="checkbox" checked={chosen.has(twin.id)} onChange={event => setChosen(current => { const next = new Set(current); if (event.target.checked) next.add(twin.id); else next.delete(twin.id); return next })} />{nameOf(app.sessions.get(twin.sessionId)!)}</label>)}</fieldset>}
         {!isPermission && !hasForm && <OwnAnswer card={card} canReply={canReply} isBusy={isSending} onSend={text => send({ text })} />}
-        {!canReply && !isPermission && <><button className="button strong big" onClick={open} disabled={!session.capabilities.open}>Answer in Claude</button><ReadOnlyHint session={session} app={app} onSettings={onSettings} /></>}
+        {!canReply && !isPermission && <><button className="button strong big" onClick={open} disabled={!session.capabilities.open}>{isPhone ? openWord : 'Answer in Claude'}</button><ReadOnlyHint session={session} app={app} onSettings={onSettings} /></>}
         <Problem text={problem} />
+        {isPhone && isOpened && <p className="hint" role="status">The chat is open on the computer.</p>}
         <div className="small-actions">
           {canReply && card.kind === 'decision' && <button className="button" disabled={isSending} title={investigate} onClick={() => send({ text: investigate })}>Ask for more facts</button>}
-          {!isPermission && canReply && <button className="button" onClick={open} disabled={!session.capabilities.open} title={session.capabilities.open ? 'Shortcut: O' : 'This session cannot be opened from here'}>Open in Claude</button>}
+          {!isPermission && canReply && <button className="button" onClick={open} disabled={!session.capabilities.open} title={session.capabilities.open ? 'Shortcut: O' : 'This session cannot be opened from here'}>{openWord}</button>}
           <button className="button" onClick={() => onPutAway('snooze')} title="Shortcut: S">Later (1 hour)</button>
           <button className="button" onClick={() => onPutAway('done')}>{card.kind === 'review' ? 'I looked at it' : 'Mark as done'}</button>
         </div>
@@ -168,9 +171,9 @@ function OwnAnswer({ card, canReply, isBusy, onSend }: { card: AttentionItem; ca
   const submit = () => { if (canReply && !isBusy && text.trim()) onSend(text.trim()) }
   return (
     <div className="own">
-      <textarea rows={2} value={text} placeholder={isPlan ? 'Write what to change in the plan' : 'Write or dictate your own answer'} aria-label="Your own answer" onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit() } }} />
+      <textarea rows={2} value={text} placeholder={isPlan ? 'Write what to change in the plan' : 'Write or dictate your own answer'} aria-label="Your own answer" onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !isTouch && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit() } }} />
       <button className="button strong" disabled={!canReply || isBusy || !text.trim()} onClick={submit}>{isPlan ? 'Send changes' : 'Send'}</button>
-      <small>{canReply ? 'Enter sends. Shift + Enter makes a new line.' : 'The chat cannot take an answer now. Your text stays here.'}</small>
+      <small>{canReply ? (isTouch ? '' : 'Enter sends. Shift + Enter makes a new line.') : 'The chat cannot take an answer now. Your text stays here.'}</small>
     </div>
   )
 }

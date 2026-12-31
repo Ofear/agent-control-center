@@ -8,6 +8,7 @@ import { useDraft } from './drafts'
 import { branchText, featureOf, goalText, markOf, nameOf, placeText, surfaces } from './labels'
 import { LongText } from './Markdown'
 import { ScopeEditor } from './ScopeEditor'
+import { isPhone, isTouch, openWord } from './device'
 import { post, type AppState } from './store'
 import { Age, Mark, Problem, Section, StateMark } from './ui'
 
@@ -16,9 +17,10 @@ type Props = { session: SessionView; app: AppState; onOpenCard: (card: Attention
 export function SessionSheet({ session, app, onOpenCard, onShowMap, onSettings }: Props) {
   const [problem, setProblem] = useState('')
   const [isEditing, setEditing] = useState(false)
+  const [isOpened, setOpened] = useState(false)
   const cards = [...app.cards.values()].filter(card => card.sessionId === session.id && isOpen(card))
   const save = (change: Partial<SessionView>) => post('/api/session', { id: session.id, ...change }).catch(error => setProblem(error.message))
-  const open = async () => { const result = await post('/api/open', { id: session.id }) as { ok: boolean; detail: string }; setProblem(result.ok ? '' : result.detail) }
+  const open = async () => { const result = await post('/api/open', { id: session.id }) as { ok: boolean; detail: string }; setProblem(result.ok ? '' : result.detail); setOpened(result.ok) }
   const lastAction = [...app.actions.values()].filter(action => action.sessionId === session.id).sort((a, b) => b.createdAt - a.createdAt)[0]
 
   return (
@@ -27,12 +29,13 @@ export function SessionSheet({ session, app, onOpenCard, onShowMap, onSettings }
       {isEditing ? <EditNames session={session} onDone={change => { if (change) void save(change); setEditing(false) }} /> : <h2>{nameOf(session)}</h2>}
       <p className="where">{placeText(session, app.maps)}{branchText(session) && <> · <code>{branchText(session)}</code></>}{(placeText(session, app.maps) || branchText(session)) && <br />}<code>{session.cwd}</code></p>
       <div className="small-actions">
-        <button className="button strong" onClick={open} disabled={!session.capabilities.open}>Open in Claude</button>
+        <button className="button strong" onClick={open} disabled={!session.capabilities.open}>{openWord}</button>
         <button className="button" onClick={() => setEditing(!isEditing)}>Edit name and group</button>
         <button className="button" onClick={() => save({ pinned: !session.pinned })}>{session.pinned ? 'Unpin' : 'Pin'}</button>
         <button className="button" onClick={() => save({ isDone: !session.isDone })}>{session.isDone ? 'Not done' : 'Mark as done'}</button>
       </div>
       <Problem text={problem} />
+      {isPhone && isOpened && <p className="hint" role="status">The chat is open on the computer.</p>}
       {cards.length > 0 && <Section title="Needs you">{cards.map(card => <button key={card.id} className="point ask-row" onClick={() => onOpenCard(card)}><strong>{card.title}</strong><span className="line"><Mark {...markOf(card)} /><Age at={card.createdAt} /></span></button>)}</Section>}
       {session.pr && <Section title="Pull request"><p><a href={session.pr.url} target="_blank" rel="noreferrer">Number {session.pr.number}</a>: {session.pr.note}</p></Section>}
       <SendBox session={session} />
@@ -65,9 +68,9 @@ function SendBox({ session }: { session: SessionView }) {
   }
   return (
     <div className="own">
-      <textarea rows={2} value={draft.text} placeholder="Send a message to this session" aria-label="Message to this session" onChange={event => write(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
+      <textarea rows={2} value={draft.text} placeholder="Send a message to this session" aria-label="Message to this session" onChange={event => write(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !isTouch && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
       <button className="button strong" disabled={!canReply || !draft.text.trim()} onClick={send}>Send</button>
-      <small>{!canReply ? 'The chat cannot take a message now. Your text stays here.' : session.execution === 'running' ? 'The session works now. It reads this after the current turn.' : 'Enter sends. Shift + Enter makes a new line.'}</small>
+      <small>{!canReply ? 'The chat cannot take a message now. Your text stays here.' : session.execution === 'running' ? 'The session works now. It reads this after the current turn.' : isTouch ? '' : 'Enter sends. Shift + Enter makes a new line.'}</small>
       <Problem text={problem} />
     </div>
   )
