@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { existsSync, realpathSync } from 'node:fs'
 import {
-  applyEvent, cardsFor, defaultSettings, isInside, isOpen, newCard, newSession, ownWords, redact, relativeTo, scopeCard, scopeOptions, shorten, textQuestionCard, toPosix,
+  applyEvent, cardsFor, defaultSettings, inGroups, isInside, isOpen, newCard, newSession, ownWords, redact, relativeTo, scopeCard, scopeOptions, shorten, textQuestionCard, toPosix,
   type Action, type AgentEvent, type AttentionItem, type CardChange, type Impact, type Project, type ProjectComponent, type ProjectEdge, type Scope, type Session, type Settings, isTextQuestion, sessionEnded,
 } from '@acc/core'
 import { componentOf, coverageOf, findViolations, matchesGlob, pathInRoot, toPolicy, type Coverage, type ScopePolicy } from '@acc/policy'
@@ -23,6 +23,14 @@ const busyReadPause = 30_000
 const noScopeRevision = 0
 /** A closed chat that waited longer than this is not brought back by itself. */
 const waitingDays = 7
+const partSize = 200
+const placesAtOnce = 8
+/** Chats that run come first, then chats that wait, then the newest. */
+function newestFirst(snapshots: SessionSnapshot[]): SessionSnapshot[] {
+  const isWaiting = ({ needs, updatedAt }: SessionSnapshot) => Boolean(needs) && Date.now() - updatedAt < waitingDays * day
+  const rank = (snapshot: SessionSnapshot) => (snapshot.live ? 0 : isWaiting(snapshot) ? 1 : 2)
+  return [...snapshots].sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
+}
 const isQuietCard = (card: AttentionItem) => card.id.includes('|quiet|')
 const scopeOptionIds = ['keep', 'propose', 'expand']
 
@@ -44,6 +52,7 @@ export class Engine extends EventEmitter {
   private readonly putAway = new Map<string, Session['changedPaths']>()
   private readonly lastReads = new Map<string, number>()
   private readonly lastLive = new Map<string, number>()
+  private readonly lookedAt = new Set<string>()
   /** Closed chats whose last message is an answer from Claude. */
   private readonly endedWithAnswer = new Set<string>()
   private readonly readUntil = new Map<string, string>()
@@ -175,28 +184,54 @@ export class Engine extends EventEmitter {
     this.send({ type: 'map', value: this.mapOf(id)! })
   }
 
-  /** Takes the list of sessions from the adapter. Folders that are not approved stay out of the database. */
-  async takeSnapshots(snapshots: SessionSnapshot[]) {
-    this.folders = countFolders(snapshots, cwd => this.isApproved(cwd))
-    const live = new Set<string>()
+  isReading = false
+  private hasSeenAll = false
+  /** One look at all chats. The first look takes small parts, the newest first: with thousands of chats the user sees the important ones at once. */
+  async look(snapshots: SessionSnapshot[], afterPart = () => {}) {
+    const sorted = newestFirst(snapshots)
+    const size = !this.hasSeenAll ? partSize : Math.max(1, sorted.length)
+    this.isReading = sorted.length > size
+    try {
+      for (let start = 0; start === 0 || start < sorted.length; start += size) {
+        const part = sorted.slice(start, start + size)
+        await this.takeSnapshots(part, sorted)
+        await this.readQuietSessions(part)
+        this.takeNeeds(part)
+        afterPart()
+      }
+      this.hasSeenAll = true
+    } finally { this.isReading = false }
+  }
+
+  /** Takes the list of sessions from the adapter, or a part of it. Folders that are not approved stay out of the database. */
+  async takeSnapshots(snapshots: SessionSnapshot[], all = snapshots) {
+    this.folders = countFolders(all, cwd => this.isApproved(cwd))
+    const isNew = ({ nativeId, cwd }: SessionSnapshot) => !this.sessions.has(this.idOf(nativeId)) && this.isApproved(cwd)
+    await inGroups([...new Set(snapshots.filter(isNew).map(snapshot => snapshot.cwd))], placesAtOnce, cwd => this.locate(cwd))
     for (const snapshot of snapshots) {
       const session = await this.ensureSession(snapshot)
       if (!session) continue
-      if (snapshot.live) { live.add(session.id); this.lastLive.set(session.id, Date.now()) }
+      if (snapshot.live) this.lastLive.set(session.id, Date.now())
       const next = this.mergeSnapshot(this.sessions.get(session.id)!, snapshot)
       if (!next) continue
       if (next.lastEventAt > session.lastEventAt) this.closeCards(session.id, 'resolved', 'The session sent news', isQuietCard, next.lastEventAt)
       this.saveSession(next)
     }
-    this.refreshConnections(live)
+    const live = all.filter(snapshot => snapshot.live && this.sessions.has(this.idOf(snapshot.nativeId)))
+    this.refreshConnections(new Set(live.map(snapshot => this.idOf(snapshot.nativeId))))
     this.lastSync = Date.now()
   }
 
   /** The adapter knows the time of the last message. While the mod runs, its events are newer than that. */
   private lastEventOf(session: Session, snapshot: SessionSnapshot): number {
+    const isFirstLook = !this.lookedAt.has(session.id)
+    this.lookedAt.add(session.id)
     // The list of old chats is up to 30 seconds late, so a chat that just closed keeps its newer time.
     const isQuiet = !snapshot.live && Date.now() - Math.max(session.bridgeSeenAt ?? 0, this.lastLive.get(session.id) ?? 0) > 60_000
-    return snapshot.updatedAt && (this.lastSync === 0 || isQuiet) ? snapshot.updatedAt : Math.max(session.lastEventAt, snapshot.updatedAt)
+    if (!snapshot.updatedAt) return session.lastEventAt
+    // At the first look the saved time can be wrong. Only a turn that the mod told is newer than the list.
+    if (isFirstLook) return Math.max(snapshot.updatedAt, this.isBridgeLive(session) ? session.turnAt : 0)
+    return isQuiet ? snapshot.updatedAt : Math.max(session.lastEventAt, snapshot.updatedAt)
   }
 
   private mergeSnapshot(session: Session, snapshot: SessionSnapshot): Session | null {
@@ -212,6 +247,8 @@ export class Engine extends EventEmitter {
 
   private liveIds = new Set<string>()
   refreshConnections(live = this.liveIds) {
+    // Before the first look, no chat is known as running. A check now would close the cards of all of them.
+    if (live === this.liveIds && !this.lastSync) return
     this.liveIds = live
     const now = Date.now()
     for (const session of this.sessions.values()) {
@@ -579,6 +616,7 @@ export class Engine extends EventEmitter {
 
   /** Marks long silence. Silence is not proof, so the card says only what was seen. */
   checkSilence(now = Date.now()) {
+    if (!this.lastSync) return
     for (const session of this.sessions.values()) {
       if (session.execution !== 'running' || session.connection !== 'live' || !session.lastEventAt) continue
       const minutes = Math.floor((now - session.lastEventAt) / 60_000)

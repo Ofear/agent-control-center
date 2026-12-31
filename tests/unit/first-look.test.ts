@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import { ClaudeAdapter, desktopFolderOf, DesktopList, windowsFolders } from '@acc/adapters'
-import { Database } from '@acc/service'
+import { Database, Engine } from '@acc/service'
 import { listChats } from '../../packages/adapters/src/transcripts'
 import { withoutSessionValues } from '../../packages/service/src/background'
+import { findPlace } from '../../packages/service/src/git'
 import { tabView } from '../../packages/service/src/tab'
 import { event, makeWorld, snapshot } from '../helpers'
 
@@ -154,6 +155,63 @@ describe('the first look after an install or a restart', () => {
     const newest = session('a').lastEventAt
     await engine.takeSnapshots([{ ...old, live: null }])
     expect(session('a').lastEventAt).toBe(newest)
+  })
+})
+
+describe('thousands of chats', () => {
+  test('the first look takes the running, the waiting and the newest chats before the old ones', async () => {
+    const seen: string[] = []
+    const { engine } = await makeWorld([], undefined, async cwd => { seen.push(cwd); return { root: cwd, project: '/repo', isGit: true } })
+    const old = Array.from({ length: 450 }, (_, place) => snapshot(`old-${place}`, { cwd: `/repo/${place}`, updatedAt: 1000 + place, live: null }))
+    const items = [...old, snapshot('newest', { cwd: '/repo/newest', updatedAt: Date.now(), live: null }), snapshot('waits', { cwd: '/repo/waits', updatedAt: askedAt(), live: null, needs }), snapshot('runs', { cwd: '/repo/runs', updatedAt: 5 })]
+    items.push(snapshot('waited', { cwd: '/repo/waited', updatedAt: 6, live: null, needs }))
+    const states: [number, boolean][] = []
+    const take = engine.takeSnapshots.bind(engine)
+    engine.takeSnapshots = async (part, all) => { states.push([part.length, engine.isReading]); await take(part, all); expect(engine.sessions.get(engine.idOf('runs'))!.connection).toBe('live') }
+    await engine.look(items)
+    expect(seen.slice(0, 4)).toEqual(['/repo/runs', '/repo/waits', '/repo/newest', '/repo/449'])
+    expect(states).toEqual([[200, true], [200, true], [54, true]])
+    expect(engine.isReading).toBe(false)
+    expect(engine.sessions.size).toBe(454)
+    states.length = 0
+    await engine.look(items)
+    expect(states).toEqual([[454, false]])
+  })
+
+  test('a look that fails in the middle does not say "still reading", and a new turn is not older after the first look', async () => {
+    const { engine, sync, session } = await makeWorld([])
+    engine.takeNeeds = () => { throw new Error('stop') }
+    await expect(engine.look(Array.from({ length: 201 }, (_, place) => snapshot(`a${place}`)))).rejects.toThrow('stop')
+    expect(engine.isReading).toBe(false)
+    const sizes: number[] = []
+    engine.takeNeeds = part => { sizes.push(part.length) }
+    await engine.look(Array.from({ length: 201 }, (_, place) => snapshot(`a${place}`)))
+    expect(sizes).toEqual([200, 1])
+    const other = await makeWorld([])
+    await other.engine.ensureSession({ nativeId: 'n', cwd: '/repo' })
+    const now = Date.now()
+    other.sync('n', { events: [event('n', 'turn.started', { turnId: 't', text: 'Go' }, now)] })
+    await other.engine.takeSnapshots([snapshot('n', { updatedAt: now - 25_000 })])
+    expect(other.session('n').lastEventAt).toBe(now)
+  })
+
+  test('a check before the first look does not close the cards of running chats', async () => {
+    const db = new Database(':memory:')
+    const first = await makeWorld(['a'], db)
+    first.sync('a', { events: [event('a', 'plan.proposed', { requestId: 'p', plan: 'Do it' })] })
+    const engine = new Engine(db, first.adapter, 'pc')
+    const states = () => [...engine.cards.values()].map(card => [card.state, card.revision])
+    engine.refreshConnections()
+    engine.checkSilence()
+    expect(states()).toEqual([['new', 1]])
+    await engine.look([snapshot('a', { live: { status: 'waiting', waitingFor: 'plan review' } })])
+    engine.refreshConnections()
+    expect(states()).toEqual([['new', 1]])
+  })
+
+  test('Git is not started for a folder that is deleted', async () => {
+    const place = await findPlace('/work/app/.claude/worktrees/gone')
+    expect(place).toEqual({ root: '/work/app/.claude/worktrees/gone', project: '/work/app', isGit: false })
   })
 })
 

@@ -4,7 +4,7 @@ import type { Engine } from './engine'
 export type TabChoice = { id: string; label: string; text: string; isBest: boolean }
 export type TabCard = { id: string; sessionId: string; revision: number; name: string; title: string; text: string; age: string; foot: string; isDanger: boolean; note: string; isOwn: boolean; canReply: boolean; canOpen: boolean; choices: TabChoice[] }
 export type TabChat = { id: string; name: string; note: string; place: string; age: string; tone: 'run' | 'ask' | 'review' | 'calm'; isOwn: boolean; canOpen: boolean }
-export type TabView = { asks: TabCard[]; looks: TabCard[]; recent: TabChat[]; running: number; chats: number }
+export type TabView = { asks: TabCard[]; looks: TabCard[]; recent: TabChat[]; running: number; chats: number; isReading: boolean }
 
 const maxRecent = 10
 const maxText = 1500
@@ -27,6 +27,7 @@ export function tabView(engine: Engine, ownNativeId: string, now = Date.now()): 
     recent: recent.map(session => chatOf(session, engine, cards, ownId, now)),
     running: running.length,
     chats: sessions.length,
+    isReading: engine.isReading,
   }
 }
 

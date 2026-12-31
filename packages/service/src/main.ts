@@ -93,13 +93,15 @@ async function main() {
     return { id: 'bridge', label: 'Claude mod', ok: isInstalled, detail: isInstalled ? `${connected} of ${live.length} live sessions are connected` : 'Not installed. All sessions are read-only.' }
   }
 
-  async function refresh() {
+  let running: Promise<void> | null = null
+  /** Two looks never run at the same time. A second call joins the look that runs. */
+  const refresh = () => (running ??= lookAgain().finally(() => { running = null }))
+  /** After a change by the user, the look that runs is too old, so a new one follows. A long first look must not hold up the page. */
+  const refreshAfterChange = () => Promise.race([Promise.resolve(running).catch(() => {}).then(refresh), new Promise<void>(resolve => setTimeout(resolve, 3000))])
+  async function lookAgain() {
     writeConfig()
     snapshots = await engine.adapter.discover()
-    await engine.takeSnapshots(snapshots)
-    await engine.readQuietSessions(snapshots)
-    engine.takeNeeds(snapshots)
-    engine.send({ type: 'status', value: { ...status(), folders: engine.folders } })
+    await engine.look(snapshots, () => engine.send({ type: 'status', value: { ...status(), folders: engine.folders } }))
   }
   /** The mod can read these files at any time, so it must never see half of one. */
   function writeWhole(name: string, value: unknown) {
@@ -127,7 +129,7 @@ async function main() {
   if (!isExample) engine.on('scope', writeConfig)
 
   const stop = () => { db.close(); process.exit(0) }
-  const parts: AppParts = { engine, router, auth, installer, phoneAccess: new PhoneAccess(port), phoneNews, webDir: join(here, 'web'), mode: isExample ? 'fixtures' : 'real', version: ACC_VERSION, status, refresh, port: () => port, stop }
+  const parts: AppParts = { engine, router, auth, installer, phoneAccess: new PhoneAccess(port), phoneNews, webDir: join(here, 'web'), mode: isExample ? 'fixtures' : 'real', version: ACC_VERSION, status, refresh: refreshAfterChange, port: () => port, stop }
   const server = createApp(parts)
   server.on('error', error => { console.error(`The dashboard cannot start: ${error.message}`); process.exit(1) })
   await new Promise<void>(resolve => server.listen(port, '127.0.0.1', resolve))
@@ -137,19 +139,21 @@ async function main() {
     if (installer.state().installed && !installer.isPlugin) updateMod(installer)
     await readSpool(engine, join(dataDir, 'spool'))
   }
-  await refresh()
-  if (!example) {
+  const forgetOld = () => { const time = Date.now() - engine.settings.retentionDays * 86_400_000; engine.forgetOld(time); router.forgetActions(time) }
+  const firstLook = refresh()
+  if (example) await firstLook
+  else {
+    // With thousands of chats this can take some time. Answers and messages must work before it ends.
+    firstLook.then(() => { forgetOld(); return makeMaps(engine) }).catch(console.error)
     repeat(5000, refresh)
     repeat(10_000, () => readFolders(engine))
     repeat(10_000, () => readSpool(engine, join(dataDir, 'spool')))
     repeat(180_000, () => readPullRequests(engine))
-    void makeMaps(engine)
   }
   repeat(1000, () => { router.checkTimeouts(); engine.refreshConnections() })
   repeat(30_000, () => engine.checkSilence())
   repeat(2000, () => phoneNews.check())
-  const forgetOld = () => { const time = Date.now() - engine.settings.retentionDays * 86_400_000; engine.forgetOld(time); router.forgetActions(time) }
-  forgetOld()
+  if (example) forgetOld()
   repeat(3_600_000, forgetOld)
 
   const link = `${address}/?code=${auth.newCode()}`

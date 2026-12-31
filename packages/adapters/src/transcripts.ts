@@ -1,6 +1,8 @@
+import { existsSync } from 'node:fs'
 import { open, readdir, stat, type FileHandle } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { inGroups } from '@acc/core'
 
 /** Reads the chat files that Claude Code keeps in ~/.claude/projects. It never writes there. */
 
@@ -11,11 +13,12 @@ type Line = {
   attachment?: { type?: string; prompt?: unknown; source_uuid?: string }
 }
 export type Message = { type: string; uuid: string; timestamp?: string; message: unknown }
-export type SavedChat = { id: string; title: string; firstPrompt: string; cwd: string; branch: string; startedAt: number; updatedAt: number; isScript: boolean }
+export type SavedChat = { id: string; title: string; firstPrompt: string; cwd: string; branch: string; startedAt: number; updatedAt: number; changedAt: number; isScript: boolean }
 
 const chatFile = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/
 const edgeSize = 128 * 1024
 const pieceSize = 4 * 1024 * 1024
+const filesAtOnce = 16
 
 const projectsFolder = () => join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects')
 
@@ -31,14 +34,19 @@ async function readPart(file: FileHandle, start: number, size: number): Promise<
   return buffer.subarray(0, bytesRead)
 }
 
-async function chatFiles(): Promise<{ id: string; path: string }[]> {
+type ChatFile = { id: string; path: string }
+/** The files of the last list. With thousands of chats, looking into all folders again for each chat is slow. */
+let lastFiles: ChatFile[] = []
+
+async function chatFiles(): Promise<ChatFile[]> {
   const base = projectsFolder()
   const folders = await readdir(base, { withFileTypes: true }).catch(() => [])
   const lists = await Promise.all(folders.filter(folder => folder.isDirectory()).map(async folder => {
     const names = await readdir(join(base, folder.name)).catch(() => [])
     return names.flatMap(name => { const id = chatFile.exec(name)?.[1]; return id ? [{ id, path: join(base, folder.name, name) }] : [] })
   }))
-  return lists.flat()
+  lastFiles = lists.flat()
+  return lastFiles
 }
 
 const textOf = (message: unknown): string => {
@@ -68,7 +76,7 @@ async function readChat(id: string, path: string, size: number, changedAt: numbe
     const firstPrompt = textOf(prompt?.message).trim()
     const title = lines.findLast(line => line.customTitle)?.customTitle ?? lines.findLast(line => line.aiTitle)?.aiTitle ?? lines.findLast(line => line.lastPrompt)?.lastPrompt ?? firstPrompt
     return {
-      id, title, firstPrompt, updatedAt: lastMessageAt(size > edgeSize ? tail : head) ?? changedAt, isScript: lines.findLast(line => line.entrypoint)?.entrypoint?.startsWith('sdk') ?? false,
+      id, title, firstPrompt, updatedAt: lastMessageAt(size > edgeSize ? tail : head) ?? changedAt, changedAt, isScript: lines.findLast(line => line.entrypoint)?.entrypoint?.startsWith('sdk') ?? false,
       cwd: lines.findLast(line => line.relocatedCwd)?.relocatedCwd ?? lines.find(line => line.cwd)?.cwd ?? '', branch: lines.findLast(line => line.gitBranch)?.gitBranch ?? '', startedAt: Date.parse(first.timestamp!),
     }
   } finally {
@@ -81,9 +89,9 @@ const known = new Map<string, { key: string; chat: SavedChat | null }>()
 /** All saved chats. A file that did not change is not read again. */
 export async function listChats(): Promise<SavedChat[]> {
   const chats: SavedChat[] = []
-  for (const { id, path } of await chatFiles()) {
+  await inGroups(await chatFiles(), filesAtOnce, async ({ id, path }) => {
     const info = await stat(path).catch(() => null)
-    if (!info) continue
+    if (!info) return
     const key = `${info.size}:${info.mtimeMs}`
     let entry = known.get(path)
     if (entry?.key !== key) {
@@ -91,19 +99,21 @@ export async function listChats(): Promise<SavedChat[]> {
       known.set(path, entry)
     }
     if (entry.chat) chats.push(entry.chat)
-  }
+  })
   return newestOfEach(chats)
 }
 
 function newestOfEach(chats: SavedChat[]): SavedChat[] {
   const newest = new Map<string, SavedChat>()
-  for (const chat of chats) if ((newest.get(chat.id)?.updatedAt ?? 0) < chat.updatedAt) newest.set(chat.id, chat)
+  // A chat can have two files, for example after it moved to another folder. With the same last message, the file that changed last counts.
+  for (const chat of [...chats].sort((a, b) => a.updatedAt - b.updatedAt || a.changedAt - b.changedAt)) newest.set(chat.id, chat)
   return [...newest.values()].sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 /** The newest messages of a chat, oldest first. The file is read from its end, because it can be very big. */
 export async function readMessages(id: string, limit: number): Promise<Message[]> {
-  const paths = (await chatFiles()).filter(file => file.id === id).map(file => file.path)
+  const isListed = lastFiles.some(file => file.id === id && existsSync(file.path))
+  const paths = (isListed ? lastFiles : await chatFiles()).filter(file => file.id === id && existsSync(file.path)).map(file => file.path)
   const sizes = await Promise.all(paths.map(async path => ({ path, info: await stat(path) })))
   const newest = sizes.sort((a, b) => b.info.mtimeMs - a.info.mtimeMs)[0]
   if (!newest) return []

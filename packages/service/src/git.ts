@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -21,7 +22,8 @@ const places = new Map<string, Place>()
 export async function findPlace(cwd: string): Promise<Place> {
   const known = places.get(cwd)
   if (known) return known
-  const out = await git(cwd, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'])
+  // Old chats often ran in a folder that is deleted now. Starting Git for each one takes minutes.
+  const out = !existsSync(cwd) ? null : await git(cwd, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'])
   const [root, common] = out?.trim().split('\n').map(toPosix) ?? []
   const place = root && common && !isHomeOrAbove(root) ? { root, project: common.endsWith('/.git') ? toPosix(dirname(resolve(common))) : root, isGit: true } : { root: toPosix(cwd), project: projectOf(cwd), isGit: root !== undefined }
   if (isHomeOrAbove(place.project)) place.project = projectOf(place.root)

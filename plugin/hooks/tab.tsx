@@ -1,7 +1,7 @@
 type Choice = { id: string; label: string; text: string; isBest: boolean }
 type Card = { id: string; sessionId: string; revision: number; name: string; title: string; text: string; age: string; foot: string; isDanger: boolean; note: string; isOwn: boolean; canReply: boolean; canOpen: boolean; choices: Choice[] }
 type Chat = { id: string; name: string; note: string; place: string; age: string; tone: 'run' | 'ask' | 'review' | 'calm'; isOwn: boolean; canOpen: boolean }
-type View = { asks: Card[]; looks: Card[]; recent: Chat[]; running: number; chats: number }
+type View = { asks: Card[]; looks: Card[]; recent: Chat[]; running: number; chats: number; isReading?: boolean }
 export type Program = { config: { url: string; token: string } | null; sessionId: string; start: () => Promise<string>; openPage: () => Promise<string> }
 
 export const tabId = 'control-center'
@@ -163,10 +163,10 @@ export function drawTab($: any, e: any, program: () => Program) {
     )
   }
 
-  function drawHome({ asks, looks, recent, running, chats }: View) {
+  function drawHome({ asks, looks, recent, running, chats, isReading }: View) {
     const columns = e.props.bodyColumns >= twoColumns ? 2 : 1
     const rows = Array.from({ length: Math.ceil(asks.length / columns) }, (_, row) => asks.slice(row * columns, (row + 1) * columns))
-    const facts = [running && `${running} ${running === 1 ? 'runs' : 'run'} now`, looks.length && `${count(looks.length, 'result', 'results')} to look at`, count(chats, 'chat', 'chats')]
+    const facts = [running && `${running} ${running === 1 ? 'runs' : 'run'} now`, looks.length && `${count(looks.length, 'result', 'results')} to look at`, count(chats, 'chat', 'chats'), isReading && 'still reading the older chats']
     return (
       <Box flexDirection="column" gap={3} padding={2}>
         <Box flexDirection="row" justifyContent="space-between" alignItems="flex-start" gap={2}>

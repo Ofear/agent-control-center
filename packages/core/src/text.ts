@@ -1,6 +1,11 @@
 import type { DecisionOption, Question } from './types'
 
 export const shorten = (text: string, max: number) => (text.length <= max ? text : text.slice(0, max - 1).trimEnd() + '…')
+/** Runs a job for each item, some at the same time. */
+export async function inGroups<T>(items: T[], size: number, job: (item: T) => Promise<unknown>) {
+  for (let start = 0; start < items.length; start += size) await Promise.all(items.slice(start, start + size).map(job))
+}
+
 export const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 
 /** Claude adds hidden notes to some prompts. The user did not write them, so they are left out. */

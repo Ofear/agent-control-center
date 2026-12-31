@@ -1,6 +1,6 @@
 {
   "name": "control-center",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Connects this session to your local Agent Control Center: shows questions there, brings answers back, and applies your scope rules.",
   "author": { "name": "Ofear" },
   "license": "MIT"
