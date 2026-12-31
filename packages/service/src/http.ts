@@ -6,13 +6,14 @@ import { parseEvent, type ProjectComponent } from '@acc/core'
 import type { ActionRouter } from './actions'
 import type { Auth } from './auth'
 import type { BridgeInstaller } from './bridge-install'
+import type { Briefings } from './briefings'
 import type { Engine, Patch } from './engine'
 import { readDiff } from './git'
 import type { PhoneNews } from './phone-news'
 import { tabView } from './tab'
 import type { PhoneAccess, PhoneAccessState } from './tailscale'
 
-export type AppParts = { engine: Engine; router: ActionRouter; auth: Auth; installer: BridgeInstaller; phoneAccess: PhoneAccess; phoneNews: PhoneNews; webDir: string; mode: 'real' | 'fixtures'; version: string; status: () => unknown; refresh: () => Promise<void>; port: () => number; stop: () => void }
+export type AppParts = { engine: Engine; router: ActionRouter; auth: Auth; installer: BridgeInstaller; phoneAccess: PhoneAccess; phoneNews: PhoneNews; briefings: Briefings; webDir: string; mode: 'real' | 'fixtures'; version: string; status: () => unknown; refresh: () => Promise<void>; port: () => number; stop: () => void }
 type Context = { request: IncomingMessage; response: ServerResponse; url: URL; body: unknown }
 type Route = (context: Context) => unknown | Promise<unknown>
 
@@ -24,11 +25,11 @@ const secretPath = /(^|\/)(\.env[^/]*|[^/]*\.(pem|key|p12|pfx)|id_[a-z0-9]+)$/i
 const syncBody = z.object({ sessionId: z.string().min(1).max(100), bootId: z.number().default(0), desktopId: z.string().max(100).optional(), cwd: z.string().max(4000), turnId: z.string().nullable(), events: z.array(z.unknown()).max(1000), results: z.array(z.object({ id: z.string(), ok: z.boolean(), error: z.string() })), received: z.array(z.string()), open: z.array(z.string()) })
 export type SyncBody = z.infer<typeof syncBody>
 const actionBody = z.object({ sessionId: z.string(), cardId: z.string().optional(), revision: z.number().optional(), optionId: z.string().optional(), text: z.string().max(50_000).optional(), answers: z.record(z.string(), z.string()).optional(), key: z.string().min(8).max(100), confirmed: z.boolean().optional() })
-const cardBody = z.object({ id: z.string(), do: z.enum(['present', 'snooze', 'wake', 'done']), minutes: z.number().positive().optional() })
+const cardBody = z.object({ id: z.string(), do: z.enum(['present', 'snooze', 'wake', 'done', 'brief']), minutes: z.number().positive().optional() })
 const sessionBody = z.object({ id: z.string(), titleOverride: z.string().max(200).nullable().optional(), featureOverride: z.string().max(100).nullable().optional(), pinned: z.boolean().optional(), tags: z.array(z.string().max(60)).max(30).optional(), isDone: z.boolean().optional() })
 const globs = z.array(z.string().min(1).max(300)).max(200)
 const scopeBody = z.object({ sessionId: z.string(), included: z.array(z.string()), excluded: z.array(z.string()), includedPaths: globs, excludedPaths: globs, exemptions: globs, mode: z.enum(['off', 'warn', 'enforce']), note: z.string().max(500) })
-const settingsBody = z.object({ approvedRoots: z.array(z.string().min(1)).optional(), autoOpen: z.enum(['off', 'urgent', 'all']).optional(), quietFrom: z.string().optional(), quietTo: z.string().optional(), stuckMinutes: z.number().min(1).optional(), retentionDays: z.number().min(1).optional(), notifications: z.boolean().optional(), githubLinks: z.boolean().optional(), aiSummariesPerHour: z.number().min(0).optional() })
+const settingsBody = z.object({ approvedRoots: z.array(z.string().min(1)).optional(), autoOpen: z.enum(['off', 'urgent', 'all']).optional(), quietFrom: z.string().optional(), quietTo: z.string().optional(), stuckMinutes: z.number().min(1).optional(), retentionDays: z.number().min(1).optional(), notifications: z.boolean().optional(), githubLinks: z.boolean().optional(), aiSummariesPerHour: z.number().min(0).optional(), briefings: z.boolean().optional() })
 const componentBody = z.object({ id: z.string().optional(), projectId: z.string(), label: z.string().min(1).max(80), kind: z.enum(['frontend', 'backend', 'database', 'rag', 'agents', 'voice', 'integration', 'auth', 'infra', 'tests', 'shared', 'docs', 'other']), patterns: globs, sensitive: z.boolean() })
 const edgeBody = z.object({ projectId: z.string(), from: z.string(), to: z.string(), remove: z.boolean().optional() })
 const loginBody = z.object({ code: z.string().max(200), name: z.string().min(1).max(60).optional() })
@@ -72,6 +73,9 @@ export function createApp(parts: AppParts): Server {
   }
   const sessionOf = (id: string | null) => engine.sessions.get(id ?? '') ?? fail(404, 'This session is not known.')
 
+  /** One takes about 10 seconds. The page and the tab see it on the card when it is ready. */
+  const startBriefing = (id: string) => { void parts.briefings.make(id); return { ok: true } }
+
   const reads: Record<string, Route> = {
     '/api/state': () => snapshot(parts),
     '/api/transcript': ({ url }) => { const session = sessionOf(url.searchParams.get('id')); return engine.adapter.transcript(session.nativeId, session.cwd) },
@@ -91,7 +95,7 @@ export function createApp(parts: AppParts): Server {
   const writes: Record<string, Route> = {
     '/api/action': ({ body }) => router.submit(need(actionBody, body)),
     '/api/open': async ({ body }) => { const session = sessionOf(need(z.object({ id: z.string() }), body).id); return engine.adapter.open(session) },
-    '/api/card': ({ body }) => changeCard(engine, need(cardBody, body)),
+    '/api/card': ({ body }) => { const input = need(cardBody, body); return input.do === 'brief' ? startBriefing(input.id) : changeCard(engine, input) },
     '/api/session': ({ body }) => { const { id, ...change } = need(sessionBody, body); engine.saveSession({ ...sessionOf(id), ...change }); return { ok: true } },
     '/api/scope': ({ body }) => { const input = need(scopeBody, body); const { sessionId, ...scope } = input; sessionOf(sessionId); return engine.setScope(sessionId, scope) },
     '/api/settings': async ({ body }) => { engine.saveSettings(need(settingsBody, body)); await parts.refresh(); return engine.settings },

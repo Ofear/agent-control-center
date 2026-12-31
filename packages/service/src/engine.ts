@@ -24,6 +24,8 @@ const noScopeRevision = 0
 /** A closed chat that waited longer than this is not brought back by itself. */
 const waitingDays = 7
 const partSize = 200
+/** The text and the buttons that the AI made for an old question must not stay on a changed card. */
+const withoutBriefing = (card: AttentionItem): AttentionItem => ({ ...card, briefing: null, briefingState: 'none', options: card.options.filter(option => option.source !== 'ai') })
 const lostAfter = 5 * 60_000
 const placesAtOnce = 8
 /** Chats that run come first, then chats that wait, then the newest. */
@@ -64,7 +66,7 @@ export class Engine extends EventEmitter {
     this.setMaxListeners(0)
     this.settings = { ...defaultSettings, ...db.get<Partial<Settings>>('settings', 'main') }
     for (const session of db.all<Session>('sessions')) this.sessions.set(session.id, { ...newSession(session), ...session, turnAt: session.turnAt ?? (session.turnId ? session.executionAt : 0) })
-    for (const card of db.all<AttentionItem>('cards')) this.cards.set(card.id, { ...this.withoutWrongEnd(card), scopeNote: card.scopeNote ?? '', outsidePaths: card.outsidePaths ?? [] })
+    for (const card of db.all<AttentionItem>('cards')) this.cards.set(card.id, { ...this.withoutWrongEnd(card), scopeNote: card.scopeNote ?? '', outsidePaths: card.outsidePaths ?? [], briefing: card.briefing ?? null, briefingState: card.briefing ? 'ready' : 'none' })
     for (const project of db.all<Project>('projects')) this.projects.set(project.id, { ...project, label: projectLabel(project.id) })
     this.renewProjects()
     for (const component of db.all<ProjectComponent>('components')) this.components.set(component.id, component)
@@ -137,7 +139,15 @@ export class Engine extends EventEmitter {
   }
   updateCard(id: string, change: Partial<AttentionItem>) {
     const card = this.cards.get(id)
-    if (card) this.saveCard({ ...card, ...change, updatedAt: Date.now() })
+    if (!card) return
+    const isChanged = change.revision !== undefined && change.revision !== card.revision
+    this.saveCard({ ...(isChanged ? withoutBriefing(card) : card), ...change, updatedAt: Date.now() })
+  }
+
+  /** A briefing is no news from the chat. So the time of the card stays, and the phone gets no message for it. */
+  setBriefing(id: string, change: Pick<AttentionItem, 'briefingState'> & Partial<Pick<AttentionItem, 'briefing' | 'options'>>) {
+    const card = this.cards.get(id)
+    if (card) this.saveCard({ ...card, ...change })
   }
 
   // ---- Sessions ----
@@ -394,11 +404,13 @@ export class Engine extends EventEmitter {
   openCard(card: AttentionItem) {
     const old = this.cards.get(card.id)
     if (!old) return this.saveCard(card)
-    const content = (item: AttentionItem) => JSON.stringify([item.title, item.body, item.options, item.paths, item.relatedSessions, item.scopeNote, item.scopeRevision])
+    // The briefing adds its own texts to the buttons. They do not make another question.
+    const ownOptions = (item: AttentionItem) => item.options.filter(option => option.source !== 'ai').map(option => ({ ...option, rationale: '' }))
+    const content = (item: AttentionItem) => JSON.stringify([item.title, item.body, ownOptions(item), item.paths, item.relatedSessions, item.scopeNote, item.scopeRevision])
     const isSame = content(old) === content(card)
     if (card.kind === 'conflict' && old.state === 'resolved' && isSame) return
-    if (isOpen(old)) { if (!isSame) this.saveCard({ ...card, createdAt: card.kind === 'review' ? card.createdAt : old.createdAt, revision: old.revision + 1, state: old.state, snoozedUntil: old.snoozedUntil }) }
-    else if (card.createdAt >= old.updatedAt || (!isSame && card.createdAt >= old.createdAt && old.state === 'obsolete')) this.saveCard({ ...card, revision: old.revision + 1 })
+    if (isOpen(old)) { if (!isSame) this.saveCard({ ...withoutBriefing(card), createdAt: card.kind === 'review' ? card.createdAt : old.createdAt, revision: old.revision + 1, state: old.state, snoozedUntil: old.snoozedUntil }) }
+    else if (card.createdAt >= old.updatedAt || (!isSame && card.createdAt >= old.createdAt && old.state === 'obsolete')) this.saveCard({ ...withoutBriefing(card), revision: old.revision + 1 })
   }
 
   closeCards(sessionId: string, state: 'resolved' | 'obsolete', note: string, when: (card: AttentionItem) => boolean, at = Date.now()) {

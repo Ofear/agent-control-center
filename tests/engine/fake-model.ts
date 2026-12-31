@@ -10,7 +10,11 @@ const question = (text: string, labels: string[]) => ({ question: text, header: 
 
 function answer(messages: Message[], tools: unknown[] | undefined, raw: string): Block[] {
   const text = newText(messages)
-  if (tools?.some(tool => (tool as { name: string }).name === 'StructuredOutput')) return text.includes('TOOL_RESULT') ? [{ type: 'text', text: 'done' }] : [{ type: 'tool_use', name: 'StructuredOutput', input: { now: 'The work is ready', next: 'Write tests', question: '' } }]
+  if (tools?.some(tool => (tool as { name: string }).name === 'StructuredOutput')) {
+    if (text.includes('TOOL_RESULT')) return [{ type: 'text', text: 'done' }]
+    const input = JSON.stringify(tools).includes('"wants"') ? { about: 'A test chat', done: ['It started'], wants: 'Pick a colour', answers: [] } : { now: 'The work is ready', next: 'Write tests', question: '' }
+    return [{ type: 'tool_use', name: 'StructuredOutput', input }]
+  }
   if (!tools?.length) return [{ type: 'text', text: 'ok' }]
   const all = messages.map(textOf).join('\n')
   if (text.includes('TOOL_RESULT') && all.includes('PLAN ') && !text.includes('wants changes')) return [{ type: 'tool_use', name: 'ExitPlanMode', input: {} }]

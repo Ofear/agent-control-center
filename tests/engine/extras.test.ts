@@ -46,3 +46,12 @@ test.skipIf(process.platform === 'win32')('a pull request is "ready" only when a
   expect(await read({ mergeable: 'UNKNOWN' })).toBeNull()
   expect(await read({ isDraft: true })).toMatchObject({ ready: false })
 })
+
+test('a chat that waits gets a briefing from the real Claude program', async () => {
+  const session = startClaude(folders, model.url)
+  session.say('ASK_ME')
+  const card = await until('briefing', async () => { const found = await service.card(session.state.id, 'decision'); return found?.briefing && found }, 40_000)
+  expect(card).toMatchObject({ briefingState: 'ready', briefing: { about: 'A test chat', done: ['It started'], wants: 'Pick a colour' } })
+  expect(card.options.map((option: any) => option.label)).toEqual(['Red', 'Blue'])
+  await session.stop()
+})

@@ -1,4 +1,4 @@
-import type { NextStep, DecisionOption, Question } from './types'
+import type { AttentionItem, Briefing, NextStep, DecisionOption, Question } from './types'
 
 export const shorten = (text: string, max: number) => (text.length <= max ? text : text.slice(0, max - 1).trimEnd() + '…')
 /** Runs a job for each item, some at the same time. */
@@ -67,7 +67,7 @@ export function findShortAnswers(question: string): string[] {
 /** An answer that only stops something is safe, also when the question is about something big. */
 const isRefusal = (text: string) => /^(no\b|not\b|don.t\b|do not\b|later\b|wait\b|stop\b|skip\b|cancel\b|keep\b)/i.test(text.trim())
 
-const isRisky = (text: string) => /\b(delete|drop|remove all|force[- ]push|push|deploy|release|publish|merge|migrat\w*|reset --hard|production|pay|send (?:it|the|an?) (?:mail|email|message))\b/i.test(text)
+const isRisky = (text: string) => /\b(delet(?:e|es|ing)|drops?|remove all|force[- ]push|push(?:es)?|deploys?|releases?|publish(?:es)?|merges?|migrat\w*|reset --hard|rm -\w+|wipes?|erases?|production|pays?|send (?:it|the|an?) (?:mail|email|message))\b/i.test(text)
 export const riskOf = (text: string): 'low' | 'high' => (isRisky(text) ? 'high' : 'low')
 
 export function optionsFromQuestion(question: Question): DecisionOption[] {
@@ -118,4 +118,16 @@ export function findPaths(text: string): string[] {
     found.add(path.replace(/^\.\//, ''))
   }
   return [...found]
+}
+
+/** The buttons of the agent stay as they are, and only get the missing text below them. Without buttons, the answers of the AI become buttons, and each one shows the text that it sends. */
+export function optionsFromBriefing(card: AttentionItem, briefing: Briefing): DecisionOption[] {
+  const same = (label: string) => briefing.answers.find(answer => answer.label.trim().toLowerCase() === label.trim().toLowerCase())
+  if (card.options.length) return card.options.map(option => ({ ...option, rationale: option.rationale || (same(option.label)?.effect ?? '') }))
+  // A plan is approved in the chat only, and a question with several parts has its own form. A button here would send the wrong thing.
+  if (card.kind !== 'decision' || card.requestId !== null) return []
+  return briefing.answers.filter(answer => answer.reply.trim()).map(({ label, reply, effect }, index): DecisionOption => ({
+    id: `ai${index}`, label, instruction: reply, rationale: effect, tradeoff: '', recommended: false, action: 'message', source: 'ai',
+    risk: isRefusal(label) && !isRisky(`${label} ${reply}`) ? 'low' : riskOf([card.title, label, reply, effect].join(' ')),
+  }))
 }

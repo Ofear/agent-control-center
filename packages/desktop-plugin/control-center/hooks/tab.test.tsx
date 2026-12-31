@@ -5,7 +5,7 @@ const pane = (placement = 'dock') => ({
   props: { title: 'Control Center', isFocused: false, bodyColumns: 60, placement, scroll: { offset: 0, bodyRows: 40 }, view: {} },
 }) as any
 
-const card = (id: string, more = {}) => ({ id, sessionId: `s-${id}`, revision: 1, name: `Chat ${id}`, title: `Question ${id}?`, text: 'Why I ask', age: '5 min', foot: 'Shop', isDanger: false, note: '', isOwn: false, canReply: true, canOpen: true, choices: [{ id: 'q0', label: 'Yes', text: 'Fast', isBest: true }, { id: 'q1', label: 'No', text: '', isBest: false }], ...more })
+const card = (id: string, more = {}) => ({ id, sessionId: `s-${id}`, revision: 1, name: `Chat ${id}`, title: `Question ${id}?`, text: 'Why I ask', age: '5 min', foot: 'Shop', isDanger: false, note: '', briefing: { about: 'A page', done: ['Ready'], wants: 'Pick one' }, isBriefing: false, isOwn: false, canReply: true, canOpen: true, choices: [{ id: 'q0', label: 'Yes', text: 'Fast', isBest: true }, { id: 'q1', label: 'No', text: '', isBest: false }], ...more })
 const chat = (id: string, more = {}) => ({ id, name: `Chat ${id}`, note: '', place: '', age: '1 h', tone: 'calm', isOwn: false, canOpen: true, ...more })
 
 type Options = { entrypoint?: string; isOff?: boolean; closed?: string[]; hasProgram?: boolean; view?: any; reply?: (path: string, body: any) => any; hasNode?: boolean }
@@ -315,5 +315,32 @@ test('an old problem goes away when the chats change', async ($, on) => {
   show(world([]))
   await clock.advance(3000)
   expect(await ui.find({ type: 'Text', text: /The card changed/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the briefing comes first, and the message of the agent after a press', async ($, on) => {
+  const { clock } = makeWorld(on)
+  await start($)
+  const ui = await $.ui.mount(pane())
+  await clock.advance(100)
+  expect(await ui.find({ type: 'Text', text: /^A page$/ })).toBeDefined()
+  await ui.press({ key: 'card-a' })
+  expect(await ui.find({ type: 'Text', text: /^Pick one$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Markdown', key: 'text-a' })).toBeUndefined()
+  await ui.press({ key: 'message' })
+  expect(await ui.find({ type: 'Markdown', key: 'text-a' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a card without a briefing asks for one, and shows the message until it is ready', async ($, on) => {
+  const { seen, clock } = makeWorld(on, { view: world([card('a', { briefing: null, isBriefing: true })]) })
+  await start($)
+  const ui = await $.ui.mount(pane())
+  await clock.advance(100)
+  await ui.press({ key: 'card-a' })
+  await clock.advance(100)
+  expect(seen.calls).toEqual([{ path: '/bridge/tab/card', body: { id: 'a', do: 'brief' } }])
+  expect(await ui.find({ type: 'Text', text: /Writing a short briefing/ })).toBeDefined()
+  expect(await ui.find({ type: 'Markdown', key: 'text-a' })).toBeDefined()
   await ui.unmount()
 })

@@ -52,6 +52,7 @@ export function Home({ app, shown, queue, waiting, search, selectedCard, selecte
               <button className={`point note ${mark.tone === 'danger' ? 'danger' : index < strongNotes || asks.length <= fewNotes ? '' : 'quiet'} ${selectedCard === card.id ? 'on' : ''}`} onClick={() => onCard(card)}>
                 <span className="note-top"><b dir="auto">{nameOf(session)}</b><time title={new Date(card.createdAt).toLocaleString()}>{formatAge(Date.now() - card.createdAt) === 'now' ? 'new' : `waits ${formatAge(Date.now() - card.createdAt)}`}</time></span>
                 <strong dir="auto">{card.title}</strong>
+                {app.settings.briefings && card.briefing && <span className="note-about" dir="auto">{card.briefing.about}</span>}
                 <span className="note-foot">{[card.scopeNote || card.kind !== 'decision' ? mark.label : '', placeText(session, app.maps), ['failed', 'uncertain'].includes(card.state) ? card.stateNote : ''].filter(Boolean).join(' · ')}</span>
               </button>
             </li>

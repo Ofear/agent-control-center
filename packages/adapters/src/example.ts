@@ -91,6 +91,12 @@ export class ExampleAdapter implements AgentAdapter {
     const session = this.sessions.find(item => item.nativeId === nativeId)
     return session ? [{ role: 'user', text: session.goal, tools: [], at: session.startedAt }, { role: 'assistant', text: `I work on it. First I read ${session.feature.files[0]}.`, tools: ['Read'], at: session.updatedAt }] : []
   }
+  /** The example never asks a real model. */
+  askModel = async (_task: string, _schema: object, data: unknown) => {
+    const { chatName, openPoint, knownAnswers } = data as { chatName: string; openPoint: string; knownAnswers: string[] }
+    await new Promise(resolve => setTimeout(resolve, 200))
+    return { about: `This chat works on: ${chatName}.`, done: ['The first part is ready, and its 12 tests pass.', 'Not done: the page was not opened in a real browser.'], wants: `The agent needs your answer: ${openPoint}`, answers: knownAnswers.map(label => ({ label, reply: label, effect: 'The agent goes on with this.' })) }
+  }
   async open(): Promise<OpenResult> { return { ok: false, detail: 'This is an example session. There is nothing to open.' } }
 
   private event(session: ExampleSession, kind: EventKind, payload: unknown, at: number): AgentEvent {

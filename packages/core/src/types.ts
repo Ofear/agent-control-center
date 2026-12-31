@@ -145,6 +145,10 @@ export type DecisionOption = {
   expandComponents?: string[]
 }
 
+/** A short text by AI for a waiting card. The user can answer without reading the chat. */
+export const Briefing = z.object({ about: z.string().max(1000), done: z.array(z.string().max(1000)).max(8), wants: z.string().max(1500), answers: z.array(z.object({ label: z.string().min(1).max(80), reply: z.string().max(2000), effect: z.string().max(600) })).max(6) })
+export type Briefing = z.infer<typeof Briefing>
+
 export type AttentionItem = {
   id: string
   sessionId: string
@@ -172,6 +176,8 @@ export type AttentionItem = {
   scopeRevision: number
   paths: string[]
   relatedSessions: string[]
+  briefing: Briefing | null
+  briefingState: 'none' | 'making' | 'ready' | 'failed'
   createdAt: number
   updatedAt: number
 }
@@ -237,9 +243,11 @@ export type Settings = {
   notifications: boolean
   githubLinks: boolean
   aiSummariesPerHour: number
+  /** AI texts for the cards that wait. */
+  briefings: boolean
 }
 export const defaultSettings: Settings = {
-  approvedRoots: [], autoOpen: 'off', quietFrom: '', quietTo: '', stuckMinutes: 20, retentionDays: 30, notifications: false, githubLinks: false, aiSummariesPerHour: 30,
+  approvedRoots: [], autoOpen: 'off', quietFrom: '', quietTo: '', stuckMinutes: 20, retentionDays: 30, notifications: false, githubLinks: false, aiSummariesPerHour: 60, briefings: true,
 }
 
 export type Health = { id: string; label: string; ok: boolean; detail: string }

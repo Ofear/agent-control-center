@@ -29,10 +29,14 @@ export function SettingsPanel({ app, onClose }: { app: AppState; onClose: () => 
           <NumberField label="Make a card after this many quiet minutes" value={settings.stuckMinutes} onSave={stuckMinutes => save({ stuckMinutes })} />
         </Section>
         <Section title="GitHub"><label className="field">Look for pull requests with the "gh" program<input type="checkbox" checked={settings.githubLinks} onChange={event => save({ githubLinks: event.target.checked })} /></label></Section>
+        <Section title="Briefings">
+          <label className="field">Write a short briefing for each chat that waits<input type="checkbox" checked={settings.briefings} onChange={event => save({ briefings: event.target.checked })} /></label>
+          <p className="hint">What was done, what the agent needs from you, and what each answer does. The end of the chat goes to a small Claude model with your own account. The first 8 cards get it before you look, the others when you open them.</p>
+        </Section>
         <Section title="AI summaries">
           <p className="hint">Off by default. When on, the last request and answer of each turn go to a small Claude model with your own account.</p>
           <details><summary>Turn it on for a project</summary>{[...app.maps.values()].map(({ project }) => <label key={project.id} className="field">{project.label}<input type="checkbox" checked={project.aiSummaries} onChange={event => post('/api/project', { id: project.id, aiSummaries: event.target.checked }).catch(error => setProblem(error.message))} /></label>)}</details>
-          <NumberField label="Most summaries in one hour" value={settings.aiSummariesPerHour} onSave={aiSummariesPerHour => save({ aiSummariesPerHour })} />
+          <NumberField label="Most briefings and summaries made before you look, in one hour" value={settings.aiSummariesPerHour} onSave={aiSummariesPerHour => save({ aiSummariesPerHour })} />
         </Section>
         <Section title="Data">
           <NumberField label="Keep old events and closed points for this many days" value={settings.retentionDays} onSave={retentionDays => save({ retentionDays })} />

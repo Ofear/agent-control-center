@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { priorityOf, type AttentionItem, type DecisionOption, type Impact } from '@acc/core'
+import { priorityOf, type AttentionItem, type Briefing, type DecisionOption, type Impact } from '@acc/core'
 import type { SessionView } from '@acc/service/src/engine'
 import type { SubmitResult } from '@acc/service/src/actions'
 import { Details } from './Details'
@@ -25,12 +25,15 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
   const [confirming, setConfirming] = useState<string | null>(null)
   const [isBusy, setBusy] = useState(false)
   const [isOpened, setOpened] = useState(false)
+  const [showMessage, setShowMessage] = useState(false)
+  useEffect(() => { if (['none', 'failed'].includes(card.briefingState) && !isClosed(card)) void post('/api/card', { id: card.id, do: 'brief' }).catch(() => {}) }, [card.id, card.revision])
   const keys = useRef(new Map<string, string>())
   const twins = useMemo(() => sameQuestions(card, app.cards, app.sessions), [card, app.cards, app.sessions])
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   useEffect(() => setConfirming(null), [card.revision])
   if (!session) return null
 
+  const briefing = app.settings.briefings ? card.briefing : null
   const canReply = session.capabilities.reply && !isClosed(card)
   const isSending = isBusy || ['sending', 'acknowledged'].includes(card.state)
   const isDueAgain = card.state === 'deferred' && (card.snoozedUntil ?? 0) <= Date.now()
@@ -73,7 +76,9 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
 
       {isClosed(card) && sentText.length > 60 && <div className="said"><h3>You answered</h3><LongText text={sentText} lines={6} /></div>}
       {question && <p dir="auto">{question}</p>}
-      {card.body && <div className="said"><h3>{isPermission ? 'What Claude wants to do' : isPlan ? 'The plan' : 'Claude wrote'}</h3>{isPermission ? <pre className="exact">{card.body}</pre> : <LongText text={card.body} lines={12} />}</div>}
+      {briefing ? <BriefingText briefing={briefing} /> : app.settings.briefings && card.briefingState === 'making' && <p className="hint" role="status">Writing a short briefing for you…</p>}
+      {briefing && card.body && !isPermission && <button className="link" onClick={() => setShowMessage(!showMessage)} aria-expanded={showMessage}>{showMessage ? 'Hide the last message' : 'Show the last message of the agent'}</button>}
+      {card.body && (!briefing || isPermission || showMessage) && <div className="said"><h3>{isPermission ? 'What Claude wants to do' : isPlan ? 'The plan' : 'Claude wrote'}</h3>{isPermission ? <pre className="exact">{card.body}</pre> : <LongText text={card.body} lines={12} />}</div>}
       {!isClosed(card) && (!card.body || isPlan) && <p className="hint">{card.whyNow}</p>}
       {goalText(session) && <div className="asked"><h3>You asked for</h3><LongText text={goalText(session)} lines={3} /></div>}
 
@@ -101,6 +106,17 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
       {evidence.length > 0 && <Section title="Files and links"><ul className="facts-list">{evidence.map((item, index) => <li key={index}><span>{item.label}</span> {/^https:\/\/github\.com\//.test(item.detail) ? <a href={item.detail} target="_blank" rel="noreferrer">{item.detail}</a> : item.detail} <Age at={item.at} /></li>)}</ul></Section>}
       <Details session={session} />
     </article>
+  )
+}
+
+function BriefingText({ briefing: { about, done, wants } }: { briefing: Briefing }) {
+  return (
+    <section className="briefing" aria-label="Briefing">
+      <div><h3>What this is about</h3><p dir="auto">{about}</p></div>
+      {done.length > 0 && <div><h3>Done so far</h3><LongText text={done.map(line => `- ${line}`).join('\n')} lines={20} /></div>}
+      <div className="wants"><h3>What it needs from you</h3><p dir="auto">{wants}</p></div>
+      <small>Short text by AI. It can be wrong.</small>
+    </section>
   )
 }
 
@@ -132,6 +148,7 @@ function Choice({ option, isBest, hotkey, canReply, isBusy, isConfirming, onSend
       <button className="choice" disabled={isBusy} onClick={act}>
         <b><kbd>{hotkey}</kbd>{option.label}{isBest && <em>recommended</em>}{option.risk === 'high' && <em className="risk">big change</em>}{!canReply && <em>{copied ? 'copied' : 'copy'}</em>}</b>
         {(option.rationale || option.tradeoff) && <span>{[option.rationale, option.tradeoff].filter(Boolean).join('. Downside: ')}</span>}
+        {option.source === 'ai' && option.instruction !== option.label && <span>It sends: "{option.instruction}"</span>}
       </button>
       <button className="link" onClick={() => setShowText(!showText)} aria-expanded={showText}>{showText ? 'Hide the exact text' : 'See the exact text'}</button>
       {(showText || isConfirming) && <blockquote>{option.instruction}</blockquote>}

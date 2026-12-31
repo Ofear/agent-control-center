@@ -5,7 +5,7 @@
 3. **An answer is sent one time.** Order: `queued`, `sending`, `acknowledged`, `resolved`. The mod tells which actions it got. So the service knows the difference between "never arrived" (you can send again) and "not clear" (it is never sent again by itself). The mod checks the question or the turn again right before it answers.
 4. **No approvals from the page.** Permissions and plan approval stay in Claude.
 5. **All sessions at once.** The first version asked for folders before it showed anything. The user did not want that step (2026-12-30). Now all folders are on. The user can still pick only some folders in Settings; then the mod sends nothing and saves nothing in the others.
-6. **Rules before AI.** Cards, order and scope come from fixed rules. AI only writes short summaries, and only when it is on. AI text never changes a scope and never answers.
+6. **Rules before AI.** Cards, order and scope come from fixed rules. AI writes short texts: the briefings (on, see 34) and the summaries (off). AI text never changes a scope and never answers by itself.
 7. **One scope rule for both sides.** `scope-match.ts` is used by the mod and by the service.
 8. **SQLite from Node.** `node:sqlite` needs no extra package, so one zip works on Windows, Linux and Mac.
 9. **Git blame is careful.** Files that were already changed at the first look are not blamed on a session. A file that only Git found is marked as a guess. With two sessions in one folder, Git changes are given to none of them.
@@ -34,6 +34,7 @@
 31. **Project impact answers one question: what changes now, and who does it?** A picture of all folders was too small to read in a big project (2026-12-31). Now only the changed parts are cards. Parts without a change are one closed line. The picture is a second view, only with parts that have links or changes. The Map hides groups where nothing runs, for the same reason.
 32. **The buttons are the ones from the chat.** Claude fills the "next step" box of Claude Desktop with a tool, so the question and its answers are in the chat file. The card shows the same ones. Without the box, choices come from a list, from bold words in a sentence with "choices" or "options", or from the end of the question ("yes, or not yet?").
 33. **The newest question comes first.** Old cards rose slowly, so that nobody forgets them. With 105 waiting chats the oldest ones were on top, and the user did not want that (2026-12-31). Now danger comes first, and then the newest question. The sidebar of Claude Desktop hides the runs of scheduled tasks until the user writes in one. The list does the same, but it shows the newest run of a task while it waits.
+34. **A waiting card has a briefing.** The last message of an agent often says only "reply go or stop", and the user had to scroll up to understand it (2026-12-31). Now a small model reads the last part of the whole chat, not only the last message. It says what the chat is about, what is done and not done, what the agent needs, and what each answer does. It is on, because the user asked for it. One takes about 10 seconds and costs less than a cent, so the first 8 cards get it before the user looks. Keys are hidden before the text goes to the model. Buttons from the AI show the exact text that they send, and big changes ask one time more.
 
 ## Not built
 

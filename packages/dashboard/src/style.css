@@ -106,6 +106,8 @@ summary { cursor: pointer; }
 .sheet h2 { font-size: 25px; line-height: 1.22; font-weight: 800; letter-spacing: -.01em; overflow-wrap: anywhere; text-wrap: pretty; }
 .sheet > .where { margin-top: -8px; }
 .sheet h3 { font-size: 14px; font-weight: 700; }
+.briefing { display: grid; gap: 14px; } .briefing h3 { margin-bottom: 3px; } .briefing .wants { background: var(--wait-bg); border: 1.5px solid var(--note); border-radius: 12px; padding: 12px 15px; }
+.note-about { font-size: 14px; line-height: 1.4; color: var(--note-ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .note.danger .note-about { color: #ffe3de; } .note.quiet .note-about { color: var(--ink-2); }
 .said, .asked { display: grid; gap: 5px; min-width: 0; } .asked .long { color: var(--ink-2); }
 .md { display: grid; gap: .7em; overflow-wrap: anywhere; } .md > * { min-width: 0; } .md p, .md blockquote { white-space: pre-wrap; } .md h4 { font-size: 15.5px; }
 .md ul { display: grid; gap: .3em; } .md li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .55em; } .md code { background: var(--soft); border-radius: 4px; padding: 1px 4px; } .md pre { background: var(--soft); border-radius: 8px; padding: 10px 12px; margin: 0; overflow: auto; }

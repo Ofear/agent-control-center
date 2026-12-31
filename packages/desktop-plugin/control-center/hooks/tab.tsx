@@ -1,5 +1,6 @@
 type Choice = { id: string; label: string; text: string; isBest: boolean }
-type Card = { id: string; sessionId: string; revision: number; name: string; title: string; text: string; age: string; foot: string; isDanger: boolean; note: string; isOwn: boolean; canReply: boolean; canOpen: boolean; choices: Choice[] }
+type Briefing = { about: string; done: string[]; wants: string }
+type Card = { id: string; sessionId: string; revision: number; name: string; title: string; text: string; age: string; foot: string; isDanger: boolean; note: string; briefing: Briefing | null; isBriefing: boolean; isOwn: boolean; canReply: boolean; canOpen: boolean; choices: Choice[] }
 type Chat = { id: string; name: string; note: string; place: string; age: string; tone: 'run' | 'ask' | 'review' | 'calm'; isOwn: boolean; canOpen: boolean }
 type View = { asks: Card[]; looks: Card[]; recent: Chat[]; running: number; chats: number; isReading?: boolean }
 export type Program = { config: { url: string; token: string } | null; sessionId: string; start: () => Promise<string>; openPage: () => Promise<string> }
@@ -35,6 +36,8 @@ let sentCount = 0
 /** The card that is open. Null: the tab shows all chats. */
 let openCard: string | null = null
 let showsAll = false
+/** With a briefing, the message of the agent is closed until the user wants it. */
+let showsMessage = false
 
 const count = (number: number, one: string, many: string) => `${number} ${number === 1 ? one : many}`
 function redraw($: any) {
@@ -145,7 +148,17 @@ export function drawTab($: any, e: any, program: () => Program) {
   const waiting = new Set(view?.asks.map(card => card.sessionId)).size
   const title = !view ? 'Control Center' : waiting ? count(waiting, 'chat waits for you', 'chats wait for you') : 'Nothing waits for you'
   const run = (job: () => Promise<string>) => () => act($, program(), job)
-  const show = (cardId: string | null) => () => { openCard = cardId; confirming = ''; problem = ''; goodNews = ''; redraw($) }
+  const show = (cardId: string | null) => () => {
+    openCard = cardId
+    confirming = ''
+    problem = ''
+    goodNews = ''
+    showsMessage = false
+    redraw($)
+    // Most briefings are ready before. This makes one for a card that is far down in the list.
+    const card = [...(view?.asks ?? []), ...(view?.looks ?? [])].find(item => item.id === cardId)
+    if (card && !card.briefing) void act($, program(), async () => { await ask($, program(), '/card', { id: card.id, do: 'brief' }); return '' })
+  }
 
   if (e.props.placement === 'widget') return <Text color={waiting ? 'warning' : undefined} weight="semibold">{title}</Text>
   if (!view) return drawClosed()
@@ -203,6 +216,7 @@ export function drawTab($: any, e: any, program: () => Program) {
               <Box flexShrink={0}><Text color={color.soft} dimColor={!color.soft}>{card.age === 'now' ? 'new' : `waits ${card.age}`}</Text></Box>
             </Box>
             <Text color={color.text} size="heading" weight="bold" maxLines={4}>{card.title}</Text>
+            {card.briefing && <Text color={color.soft} dimColor={!color.soft} maxLines={2}>{card.briefing.about}</Text>}
             {card.foot !== '' && <Text color={color.soft} dimColor={!color.soft} wrap="truncate-end">{card.foot}</Text>}
           </Box>
         </Button>
@@ -237,7 +251,7 @@ export function drawTab($: any, e: any, program: () => Program) {
           <Text size="title" weight="bold">{card.title}</Text>
           <Text dimColor>{[card.isOwn ? 'This chat' : card.name, card.foot].filter(Boolean).join(' · ')}</Text>
         </Box>
-        {card.text !== '' && <Markdown key={`text-${card.id}`} text={card.text} />}
+        {drawBriefing(card)}
         {card.note !== '' && <Text dimColor>{card.note}</Text>}
         {drawNews()}
         {card.choices.length > 0 && <Box flexDirection="column" gap={1}>{card.choices.map(choice => drawChoice(card, choice))}</Box>}
@@ -245,6 +259,28 @@ export function drawTab($: any, e: any, program: () => Program) {
         {drawSmallActions(card)}
       </Box>
     )
+  }
+
+  function drawBriefing({ id, text, briefing, isBriefing }: Card) {
+    const message = text !== '' && <Markdown key={`text-${id}`} text={text} />
+    if (!briefing) return <Box flexDirection="column" gap={1}>{isBriefing && <Text dimColor>Writing a short briefing for you…</Text>}{message}</Box>
+    return (
+      <Box flexDirection="column" gap={1.5}>
+        {drawPart('What this is about', <Text>{briefing.about}</Text>)}
+        {briefing.done.length > 0 && drawPart('Done so far', <Markdown key={`done-${id}`} text={briefing.done.map(line => `- ${line}`).join('\n')} />)}
+        <Box flexDirection="column" gap={0.25} borderStyle="round" borderColor={colors.strong.back} backgroundColor={colors.quiet.back} paddingX={2} paddingY={1}>
+          <Text weight="bold">What it needs from you</Text>
+          <Text>{briefing.wants}</Text>
+        </Box>
+        {text !== '' && <Box flexDirection="row"><Button key="message" plain label={showsMessage ? '▾ Hide the last message' : '▸ Show the last message of the agent'} onPress={() => { showsMessage = !showsMessage; redraw($) }} /></Box>}
+        {showsMessage && message}
+        <Text dimColor size="footnote">Short text by AI. It can be wrong.</Text>
+      </Box>
+    )
+  }
+
+  function drawPart(name: string, content: unknown) {
+    return <Box flexDirection="column" gap={0.25}><Text weight="bold">{name}</Text>{content}</Box>
   }
 
   function drawChoice(card: Card, choice: Choice) {

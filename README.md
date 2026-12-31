@@ -83,6 +83,8 @@ In the zip, `check.cmd` (or `./start.sh --check`) shows what works on this compu
 | Map | All chats in groups by project. Groups where nothing runs or waits are behind a button. You can move and close groups. |
 | Project impact | **Changes:** the parts of your system that change now, and which chat does it. First the ones that need care: outside the scope, or the same file in two chats. **Links:** a picture of the parts that use each other. Dashed: planned. Solid: changed. Dotted: may be affected. Red: outside the scope. |
 
+**A waiting card explains itself.** A small Claude model reads the end of the chat and writes a briefing: what the chat is about, what was done, what the agent needs from you, and what each answer does. When the agent gave no answers, the briefing suggests some, and shows the exact text that they send. It uses your own Claude account and is a small cost for each card. The AI never answers by itself.
+
 Click a chat to open it at the side.
 
 Keys: `J` `K` next and previous, `1` to `9` choose an answer, `S` later, `O` open in Claude, `F` one by one, `/` search, `Esc` close.
@@ -118,7 +120,9 @@ This is **not a full wall**. After you allow a shell command, it can change any 
 | Map of the project | made by itself for projects with a running session, but not for your whole home folder. When the home folder is a Git repository, each folder in it is its own project | button on the map |
 | Old events and closed points are kept | 30 days | Settings |
 | "No news" card | after 20 minutes | Settings |
-| AI summaries | off; 30 per hour when on | Settings |
+| Briefings (AI texts on waiting cards) | on. Made before you look for the first 8 cards, and for the others when you open them | Settings |
+| AI summaries of all chats in a project | off | Settings |
+| Briefings and summaries made before you look | 60 per hour | Settings |
 | Answers on the way per session | 1 | no |
 | Answer is "not clear" | after 20 seconds with no result | no |
 | Message is "not sent" | when the session does not take it in 30 seconds | no |
@@ -133,7 +137,7 @@ This is **not a full wall**. After you allow a shell command, it can change any 
 
 ## Your data
 
-Everything is in `~/.agent-control-center` (Windows: `C:\Users\<you>\.agent-control-center`). The program works only on this computer, and on the phones that you add. Texts that look like keys or passwords are hidden before they are saved. This finds the common forms, not all. Nothing goes to another service, except when you turn on AI summaries (Claude), pull requests (GitHub) or messages on a phone (see "Use it on your phone").
+Everything is in `~/.agent-control-center` (Windows: `C:\Users\<you>\.agent-control-center`). The program works only on this computer, and on the phones that you add. Texts that look like keys or passwords are hidden before they are saved. This finds the common forms, not all. Nothing goes to another service, except for the briefings and AI summaries (the end of the chat goes to Claude, with your own account; you can turn it off in Settings), pull requests (GitHub) or messages on a phone (see "Use it on your phone").
 
 ## Remove it
 

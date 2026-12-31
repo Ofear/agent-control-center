@@ -114,7 +114,7 @@ export function newCard(session: Session, at: number, input: CardInput): Attenti
   return {
     id: `${session.id}|${key}`, sessionId: session.id, projectId: session.projectId, requestId: null, revision: 1, turnId: session.turnId,
     scopeNote: '', outsidePaths: [], questions: [], options: [], evidence: [], confidence: 'verified', blocking: false, state: 'new', stateNote: '', snoozedUntil: null,
-    scopeRevision: 0, paths: [], relatedSessions: [], createdAt: at, updatedAt: at, ...fields,
+    scopeRevision: 0, paths: [], relatedSessions: [], briefing: null, briefingState: 'none', createdAt: at, updatedAt: at, ...fields,
   }
 }
 

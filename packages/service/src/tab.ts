@@ -1,8 +1,8 @@
-import { formatAge, isAsk, isWaitingForHuman, kindNames, oneLine, shorten, sortCards, type AttentionItem, type Session } from '@acc/core'
+import { type Briefing, formatAge, isAsk, isWaitingForHuman, kindNames, oneLine, shorten, sortCards, type AttentionItem, type DecisionOption, type Session } from '@acc/core'
 import type { Engine } from './engine'
 
 export type TabChoice = { id: string; label: string; text: string; isBest: boolean }
-export type TabCard = { id: string; sessionId: string; revision: number; name: string; title: string; text: string; age: string; foot: string; isDanger: boolean; note: string; isOwn: boolean; canReply: boolean; canOpen: boolean; choices: TabChoice[] }
+export type TabCard = { id: string; sessionId: string; revision: number; name: string; title: string; text: string; age: string; foot: string; isDanger: boolean; note: string; briefing: Briefing | null; isBriefing: boolean; isOwn: boolean; canReply: boolean; canOpen: boolean; choices: TabChoice[] }
 export type TabChat = { id: string; name: string; note: string; place: string; age: string; tone: 'run' | 'ask' | 'review' | 'calm'; isOwn: boolean; canOpen: boolean }
 export type TabView = { asks: TabCard[]; looks: TabCard[]; recent: TabChat[]; running: number; chats: number; isReading: boolean }
 
@@ -63,9 +63,16 @@ function cardOf(card: AttentionItem, engine: Engine, ownId: string, now: number)
     foot: [card.kind === 'decision' && !card.scopeNote ? '' : kindNames[card.scopeNote ? 'scope_violation' : card.kind], placeOf(session, engine)].filter(Boolean).join(' · '),
     isDanger: card.scopeNote !== '' || ['security', 'scope_violation'].includes(card.kind),
     note: [card.scopeNote, isProblem ? card.stateNote : '', whereToAnswer(card, needsForm, canReply)].filter(Boolean).join(' '),
+    briefing: engine.settings.briefings ? card.briefing : null, isBriefing: engine.settings.briefings && ['none', 'making'].includes(card.briefingState) && ( ['decision', 'permission', 'stuck'].includes(card.kind)),
     isOwn: session.id === ownId, canReply, canOpen: session.capabilities.open,
-    choices: canReply ? card.options.map(option => ({ id: option.id, label: option.label, text: [option.rationale, option.tradeoff].filter(Boolean).join('. Downside: '), isBest: option.recommended && !(card.scopeNote && option.source === 'agent') })) : [],
+    choices: canReply ? card.options.map(option => ({ id: option.id, label: option.label, text: textOf(option), isBest: option.recommended && !(card.scopeNote && option.source === 'agent') })) : [],
   }
+}
+
+/** An answer that the AI wrote shows the exact text that goes to the chat. */
+function textOf({ rationale, tradeoff, source, instruction, label }: DecisionOption): string {
+  const text = [rationale, tradeoff].filter(Boolean).join('. Downside: ')
+  return source === 'ai' && instruction !== label ? `${text} It sends: "${instruction}"` : text
 }
 
 function whereToAnswer(card: AttentionItem, needsForm: boolean, canReply: boolean): string {

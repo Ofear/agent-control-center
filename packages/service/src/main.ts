@@ -6,9 +6,11 @@ import { fileURLToPath } from 'node:url'
 import { parseEvent, type Health } from '@acc/core'
 import { ClaudeAdapter, ExampleAdapter, exampleComponents, exampleEdges, findClaude, type SessionSnapshot } from '@acc/adapters'
 import { ActionRouter } from './actions'
+import { askClaude, HourlyLimit } from './ai'
 import { Auth } from './auth'
 import { newLoginLink, readHealth, startInBackground, stopRunning, type Place } from './background'
 import { BridgeInstaller } from './bridge-install'
+import { Briefings } from './briefings'
 import { Database } from './database'
 import { Engine } from './engine'
 import { findPlace, isHomeOrAbove, readPullRequest, readWorkState } from './git'
@@ -78,12 +80,15 @@ async function main() {
   const example = isExample ? new ExampleAdapter() : null
   const engine = new Engine(db, example ?? new ClaudeAdapter(hostname()), isExample ? 'example' : hostname(), example ? async cwd => ({ root: cwd, project: cwd, isGit: false }) : undefined)
   const router = new ActionRouter(engine)
-  const summaries = new Summaries(engine, findClaude)
+  const askModel = example ? example.askModel : askClaude(findClaude)
+  const limit = new HourlyLimit()
+  const summaries = new Summaries(engine, askModel, limit)
+  const briefings = new Briefings(engine, askModel, limit)
   const installer = new BridgeInstaller(dataDir, modSource)
   const phoneNews = new PhoneNews(engine, auth)
   let snapshots: SessionSnapshot[] = []
   const written = new Map<string, string>()
-  const health = (): Health[] => [...engine.adapter.health(), bridgeHealth(), ...summaries.health()]
+  const health = (): Health[] => [...engine.adapter.health(), bridgeHealth(), ...summaries.health(), ...briefings.health()]
   const status = () => ({ lastSync: engine.lastSync, health: health() })
 
   function bridgeHealth(): Health {
@@ -129,7 +134,7 @@ async function main() {
   if (!isExample) engine.on('scope', writeConfig)
 
   const stop = () => { db.close(); process.exit(0) }
-  const parts: AppParts = { engine, router, auth, installer, phoneAccess: new PhoneAccess(port), phoneNews, webDir: join(here, 'web'), mode: isExample ? 'fixtures' : 'real', version: ACC_VERSION, status, refresh: refreshAfterChange, port: () => port, stop }
+  const parts: AppParts = { engine, router, auth, installer, phoneAccess: new PhoneAccess(port), phoneNews, briefings, webDir: join(here, 'web'), mode: isExample ? 'fixtures' : 'real', version: ACC_VERSION, status, refresh: refreshAfterChange, port: () => port, stop }
   const server = createApp(parts)
   server.on('error', error => { console.error(`The dashboard cannot start: ${error.message}`); process.exit(1) })
   await new Promise<void>(resolve => server.listen(port, '127.0.0.1', resolve))
@@ -153,6 +158,7 @@ async function main() {
   repeat(1000, () => { router.checkTimeouts(); engine.refreshConnections() })
   repeat(30_000, () => engine.checkSilence())
   repeat(2000, () => phoneNews.check())
+  repeat(3000, () => { if (engine.lastSync) briefings.prepare() })
   if (example) forgetOld()
   repeat(3_600_000, forgetOld)
 
