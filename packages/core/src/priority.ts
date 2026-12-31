@@ -15,9 +15,7 @@ export const kindNames: Record<AttentionKind, string> = {
 
 export type Priority = { score: number; reasons: string[] }
 
-/** Older cards rise slowly, so a quiet low card is not forgotten. */
-const agingPoints = (ageMs: number) => Math.min(30, Math.floor(ageMs / 60_000 / 10))
-
+/** The reasons are for the user. The score only decides between cards of the same time, see sortCards. */
 export function priorityOf(card: AttentionItem, session: Session | undefined, now: number): Priority {
   const kind = card.scopeNote ? 'scope_violation' : card.kind
   const reasons = [kindReason[kind]]
@@ -26,9 +24,8 @@ export function priorityOf(card: AttentionItem, session: Session | undefined, no
   if (card.relatedSessions.length) { score += Math.min(12, card.relatedSessions.length * 4); reasons.push(`touches ${card.relatedSessions.length} other sessions`) }
   if (session?.pinned) { score += 10; reasons.push('pinned') }
   if (card.confidence === 'inferred') score -= 6
-  const aging = agingPoints(now - card.createdAt)
-  if (aging >= 3) reasons.push(`waits ${formatAge(now - card.createdAt)}`)
-  return { score: score + aging, reasons }
+  if (now - card.createdAt >= 30 * 60_000) reasons.push(`waits ${formatAge(now - card.createdAt)}`)
+  return { score, reasons }
 }
 
 export function formatAge(ms: number): string {
@@ -52,8 +49,11 @@ export function isQuietTime(from: string, to: string, at = new Date()): boolean 
 export const isOpen = (card: AttentionItem) => openStates.has(card.state)
 export const isWaitingForHuman = (card: AttentionItem, now: number) => isOpen(card) && card.state !== 'sending' && card.state !== 'acknowledged' && (card.snoozedUntil ?? 0) <= now
 
+export const isDanger = (card: AttentionItem) => card.scopeNote !== '' || card.kind === 'security' || card.kind === 'scope_violation'
+
+/** Danger comes first. Then the newest question. It is the time that the card shows, so the user sees the order. */
 export function sortCards(cards: AttentionItem[], sessions: Map<string, Session>, now: number): { card: AttentionItem; priority: Priority }[] {
   return cards
     .map(card => ({ card, priority: priorityOf(card, sessions.get(card.sessionId), now) }))
-    .sort((a, b) => b.priority.score - a.priority.score || a.card.createdAt - b.card.createdAt || a.card.id.localeCompare(b.card.id))
+    .sort((a, b) => Number(isDanger(b.card)) - Number(isDanger(a.card)) || b.card.createdAt - a.card.createdAt || b.priority.score - a.priority.score || a.card.id.localeCompare(b.card.id))
 }

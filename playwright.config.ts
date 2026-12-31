@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defineConfig } from '@playwright/test'
 
+// The messages of the tests are real. Without the desktop bus of Linux, the browsers keep them inside, so the person at the computer sees no pop-up.
+process.env.DBUS_SESSION_BUS_ADDRESS = 'disabled:'
 process.env.ACC_TEST_HOME ??= mkdtempSync(join(tmpdir(), 'acc-browser-'))
 export default defineConfig({
   testDir: 'tests/browser', globalTeardown: './tests/browser/clean-up.ts', workers: 1, timeout: 30_000, reporter: 'list',

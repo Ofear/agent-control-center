@@ -153,7 +153,7 @@ export class ClaudeAdapter implements AgentAdapter {
 /** Gives a session the name and the place it has in Claude Desktop. A run that a script started has no person in it, so it is not in the normal list. */
 function asInDesktop(snapshot: SessionSnapshot, own: DesktopSession | undefined): SessionSnapshot {
   if (!own) return { ...snapshot, isListed: snapshot.live !== null && snapshot.surface !== 'sdk' }
-  return { ...snapshot, isListed: snapshot.live !== null || own.isListed, title: own.title || snapshot.title, surface: 'desktop', desktopId: own.desktopId, isPinned: own.isPinned, needs: own.needs }
+  return { ...snapshot, isListed: snapshot.live !== null || own.isListed, title: own.title || snapshot.title, surface: 'desktop', desktopId: own.desktopId, isPinned: own.isPinned, taskRun: own.taskRun, needs: own.needs }
 }
 
 /** Claude Code also writes its own notes as user messages. */

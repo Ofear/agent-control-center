@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isQuietTime, type AttentionItem } from '@acc/core'
 import { CardSheet } from './CardSheet'
-import { isInList, matches, noFilters, queueOf, type Filters } from './filters'
+import { isInList, matches, noFilters, nextCard, queueOf, type Filters } from './filters'
 import { FilterBar } from './FilterBar'
 import { Home } from './Home'
 import { ImpactMap } from './ImpactMap'
@@ -52,8 +52,9 @@ export function App() {
     return card ? (isAsk(card) ? asks : looks) : asks.length ? asks : looks
   }, [points, card])
   const at = line.findIndex(item => item.card.id === cardId)
-  const lastAt = useRef(0)
-  useEffect(() => { if (!cardId) lastAt.current = 0; else if (at >= 0) lastAt.current = at }, [cardId, at])
+  /** The line as it was when the open card was in it. */
+  const oldLine = useRef<string[]>([])
+  useEffect(() => { if (!cardId) oldLine.current = []; else if (at >= 0) oldLine.current = line.map(item => item.card.id) }, [cardId, at, line])
 
   const openCard = useCallback((item: AttentionItem | undefined) => {
     setCardId(item?.id ?? null)
@@ -63,11 +64,7 @@ export function App() {
     if (item.state === 'new' && document.hasFocus()) void post('/api/card', { id: item.id, do: 'present' }).catch(() => {})
   }, [])
   const openSession = useCallback((id: string | null) => { setSessionId(id); setCardId(null); setView(current => (current === 'focus' ? 'home' : current)) }, [])
-  /** After an answer the card is not in the line any more. Its old place then holds the next card. */
-  const step = useCallback((by: number) => {
-    const next = at >= 0 ? at + by : by > 0 ? lastAt.current : lastAt.current - 1
-    openCard(line.length ? line[(next + line.length) % line.length]?.card ?? line[0]!.card : undefined)
-  }, [line, at, openCard])
+  const step = useCallback((by: number) => openCard(nextCard(line.map(item => item.card), cardId, oldLine.current, by)), [line, cardId, openCard])
   /** Takes a card out of the line, shows the next one, and offers a way back. */
   const putAway = useCallback((what: 'snooze' | 'done') => {
     if (!card) return

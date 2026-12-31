@@ -27,6 +27,16 @@ export function queueOf(cards: Map<string, AttentionItem>, sessions: Map<string,
   return sortCards([...cards.values()].filter(card => isWaitingForHuman(card, now)), sessions as Map<string, Session>, now)
 }
 
+/** The card to open next. After an answer the open card is not in the line any more, and new cards can be at the top. So the old line tells what came after it. */
+export function nextCard(line: AttentionItem[], openId: string | null, oldLine: string[], by: number): AttentionItem | undefined {
+  const at = line.findIndex(card => card.id === openId)
+  if (at >= 0) return line[(at + by + line.length) % line.length]
+  const oldAt = oldLine.indexOf(openId ?? '')
+  const following = oldAt < 0 ? [] : by > 0 ? oldLine.slice(oldAt + 1) : oldLine.slice(0, oldAt).reverse()
+  const next = following.map(id => line.find(card => card.id === id)).find(Boolean)
+  return next ?? (by > 0 ? line[0] : line.at(-1))
+}
+
 /** Cards that ask exactly the same thing with the same choices. */
 export function sameQuestions(card: AttentionItem, cards: Map<string, AttentionItem>, sessions: Map<string, SessionView>): AttentionItem[] {
   if (!card.options.length || !['decision'].includes(card.kind)) return []

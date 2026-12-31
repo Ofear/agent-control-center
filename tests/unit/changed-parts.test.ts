@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import type { Impact } from '@acc/core'
 import type { ProjectMap, SessionView } from '@acc/service'
 import { changedParts, filesOf } from '../../packages/dashboard/src/changed-parts'
+import { nextCard } from '../../packages/dashboard/src/filters'
 
 const part = (id: string) => ({ id, projectId: 'p', label: `Part ${id}`, kind: 'other' as const, patterns: [], sensitive: false, origin: 'found' as const })
 const edge = (from: string, to: string) => ({ from, to, kind: 'import' as const, confidence: 'verified' as const, count: 1 })
@@ -30,4 +31,16 @@ test('other files come first when they need care', () => {
 test('one chat with the same file as changed and planned does not collide with itself', () => {
   expect(changedParts(map, [chat('one', impact('a', 'actual', ['a/1']), impact('a', 'planned', ['a/1']))])[0]!.sameFiles).toEqual([])
   expect(changedParts(map, [])).toEqual([])
+})
+
+test('"next" goes on after the answered card, also when a new card came to the top', () => {
+  const line = (...ids: string[]) => ids.map(id => ({ id })) as never
+  const next = (now: string[], open: string | null, old: string[], by = 1) => nextCard(line(...now), open, old, by)?.id
+  expect(next(['a', 'b', 'c'], 'a', [])).toBe('b')
+  expect(next(['a', 'b', 'c'], 'c', [])).toBe('a')
+  expect(next(['new', 'a', 'c'], 'b', ['a', 'b', 'c'])).toBe('c')
+  expect(next(['new', 'a', 'c'], 'b', ['a', 'b', 'c'], -1)).toBe('a')
+  expect(next(['a', 'd'], 'b', ['a', 'b', 'c', 'd'])).toBe('d')
+  expect(next(['a', 'b'], null, [])).toBe('a')
+  expect(next([], 'b', ['b'])).toBeUndefined()
 })

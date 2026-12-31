@@ -82,13 +82,17 @@ describe('secrets', () => {
 describe('priority', () => {
   const at = 1_000_000_000
   const card = (kind: any, change = {}) => newCard(session(), at, { key: kind, kind, title: kind, body: '', whyNow: '', ...change })
+  test('the newest question comes first, but danger comes before it', () => {
+    const asked = (id: string, createdAt: number, kind = 'decision') => ({ ...card(kind), id, createdAt })
+    expect(sortCards([asked('old', 1000), asked('new', 3000), asked('danger', 500, 'scope_violation'), asked('middle', 2000, 'permission')], new Map(), at).map(item => item.card.id)).toEqual(['danger', 'new', 'middle', 'old'])
+  })
   test('danger first, news last', () => {
     const cards = ['awareness', 'review', 'merge', 'stuck', 'decision', 'scope_violation', 'security'].map(kind => card(kind))
     expect(sortCards(cards, new Map(), at).map(item => item.card.kind)).toEqual(['security', 'scope_violation', 'decision', 'stuck', 'review', 'merge', 'awareness'])
   })
-  test('old cards rise, but not above a security risk', () => {
+  test('the reasons say how long a card waits, and this does not change its score', () => {
     const old = priorityOf(card('awareness'), undefined, at + 100 * 3_600_000)
-    expect(old.score).toBeGreaterThan(priorityOf(card('review'), undefined, at).score)
+    expect(old.score).toBe(priorityOf(card('awareness'), undefined, at).score)
     expect(old.score).toBeLessThan(priorityOf(card('security'), undefined, at).score)
     expect(old.reasons.join()).toContain('waits')
   })

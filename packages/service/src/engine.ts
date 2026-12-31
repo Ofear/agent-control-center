@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { existsSync, realpathSync } from 'node:fs'
 import {
-  applyEvent, cardsFor, defaultSettings, inGroups, isInside, isOpen, newCard, newSession, ownWords, redact, relativeTo, scopeCard, scopeOptions, shorten, textQuestionCard, toPosix,
+  applyEvent, cardsFor, defaultSettings, inGroups, isAsk, isDanger, isInside, isOpen, newCard, newSession, ownWords, redact, relativeTo, scopeCard, scopeOptions, shorten, textQuestionCard, toPosix,
   type Action, type AgentEvent, type AttentionItem, type CardChange, type Impact, type Project, type ProjectComponent, type ProjectEdge, type Scope, type Session, type Settings, isTextQuestion, sessionEnded,
 } from '@acc/core'
 import { componentOf, coverageOf, findViolations, matchesGlob, pathInRoot, toPolicy, type Coverage, type ScopePolicy } from '@acc/policy'
@@ -250,7 +250,7 @@ export class Engine extends EventEmitter {
   }
 
   private mergeSnapshot(session: Session, snapshot: SessionSnapshot): Session | null {
-    const next = { ...session, title: redact(snapshot.title) || session.title, goal: session.goal || redact(ownWords(snapshot.goal)), branch: (snapshot.live && this.lastStates.get(session.root)?.branch) || snapshot.branch || session.branch, lastEventAt: this.lastEventOf(session, snapshot), isListed: snapshot.isListed ?? true }
+    const next = { ...session, title: redact(snapshot.title) || session.title, goal: session.goal || redact(ownWords(snapshot.goal)), branch: (snapshot.live && this.lastStates.get(session.root)?.branch) || snapshot.branch || session.branch, lastEventAt: this.lastEventOf(session, snapshot), isListed: this.isInList(session, snapshot) }
     if (snapshot.desktopId) Object.assign(next, { desktopId: snapshot.desktopId, surface: 'desktop' })
     if (!this.isBridgeLive(session) && snapshot.live && this.adapter.provider === 'claude') {
       next.execution = snapshot.live.status === 'busy' ? 'running' : snapshot.live.status === 'waiting' ? 'blocked' : 'idle'
@@ -286,6 +286,13 @@ export class Engine extends EventEmitter {
     if (this.openQuestionWithoutChoices(session)) return true
     if (this.isBridgeLive(session)) return hasMissedTurn
     return snapshot.live !== null || this.isClosedButWaiting(session, snapshot) || this.hasOlderQuestion(session, snapshot)
+  }
+
+  private isInList(session: Session, { isListed = true, taskRun }: SessionSnapshot): boolean {
+    if (isListed || (this.isBridgeLive(session) && session.surface !== 'sdk')) return true
+    if (!taskRun) return false
+    const needsUser = taskRun === 'newest' ? isAsk : isDanger
+    return [...this.cards.values()].some(card => card.sessionId === session.id && isOpen(card) && needsUser(card))
   }
 
   private openQuestionWithoutChoices(session: Session): AttentionItem | undefined {
@@ -390,7 +397,7 @@ export class Engine extends EventEmitter {
     const content = (item: AttentionItem) => JSON.stringify([item.title, item.body, item.options, item.paths, item.relatedSessions, item.scopeNote, item.scopeRevision])
     const isSame = content(old) === content(card)
     if (card.kind === 'conflict' && old.state === 'resolved' && isSame) return
-    if (isOpen(old)) { if (!isSame) this.saveCard({ ...card, createdAt: old.createdAt, revision: old.revision + 1, state: old.state, snoozedUntil: old.snoozedUntil }) }
+    if (isOpen(old)) { if (!isSame) this.saveCard({ ...card, createdAt: card.kind === 'review' ? card.createdAt : old.createdAt, revision: old.revision + 1, state: old.state, snoozedUntil: old.snoozedUntil }) }
     else if (card.createdAt >= old.updatedAt || (!isSame && card.createdAt >= old.createdAt && old.state === 'obsolete')) this.saveCard({ ...card, revision: old.revision + 1 })
   }
 

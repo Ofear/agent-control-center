@@ -32,6 +32,24 @@ test('a session has the name and the archive state from Claude Desktop', async (
   expect((await list.read()).get('cli-1')).toMatchObject({ title: 'Other name', isListed: false })
 })
 
+test('runs of a scheduled task are not listed, only the newest one when it waits', async () => {
+  const { save, list } = makeDesktop()
+  const waits = { lastAssistantUuid: 'u', postTurnSummary: { summarizes_uuid: 'u', status_category: 'blocked', needs_action: 'pick one' } }
+  save(1, { scheduledTaskId: 'daily', createdAt: 1, ...waits })
+  save(2, { scheduledTaskId: 'daily', createdAt: 2, ...waits })
+  save(3, { scheduledTaskId: 'weekly', createdAt: 3, ...waits })
+  save(4, { scheduledTaskId: 'weekly', createdAt: 4 })
+  save(5, { scheduledTaskId: 'daily', createdAt: 5, personWroteAfterStart: true })
+  save(6, { scheduledTaskId: 'gone', scheduledTaskDeleted: true })
+  save(7, {})
+  const found = await list.read()
+  expect([1, 2, 3, 4, 5, 6, 7].filter(number => found.get(`cli-${number}`)!.isListed)).toEqual([5, 6, 7])
+  save(8, { scheduledTaskId: 'daily', createdAt: 100, ...waits })
+  save(9, { scheduledTaskId: 'daily', createdAt: 50, ...waits })
+  const later = await list.read()
+  expect([5, 8, 9].filter(number => later.get(`cli-${number}`)!.isListed)).toEqual([5, 8])
+})
+
 test('after /clear only the newest part is in the list', async () => {
   const { save, list } = makeDesktop()
   save(1, { cliSessionId: 'new', priorCliSessionIds: ['old', 'new'] })

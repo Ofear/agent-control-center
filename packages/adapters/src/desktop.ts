@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 /** One session in the sidebar of Claude Desktop. */
-export type DesktopSession = { desktopId: string; title: string; cwd: string; startedAt: number; isListed: boolean; isPinned: boolean; at: number; needs: { action: string; detail: string } | null }
-type Row = DesktopSession & { ids: string[]; oldIds: string[] }
+export type DesktopSession = { desktopId: string; title: string; cwd: string; startedAt: number; isListed: boolean; isPinned: boolean; at: number; needs: { action: string; detail: string } | null; taskRun?: 'newest' | 'older' }
+type Row = DesktopSession & { ids: string[]; oldIds: string[]; taskId: string; isTaskRun: boolean }
 
 const fileName = /^local_[0-9a-f-]{36}\.json$/
 
@@ -95,7 +95,7 @@ export class DesktopList {
     await Promise.all(files.map(file => this.readRow(file)))
     for (const file of this.rows.keys()) if (!files.includes(file)) this.rows.delete(file)
 
-    const rows = [...this.rows.values()].flatMap(({ row }) => row ?? []).sort((a, b) => a.at - b.at)
+    const rows = withoutOldRuns([...this.rows.values()].flatMap(({ row }) => row ?? []).sort((a, b) => a.at - b.at))
     const found = new Map<string, DesktopSession>()
     for (const row of rows) for (const id of row.oldIds) found.set(id, { ...row, isListed: false, isPinned: false, needs: null })
     for (const row of rows) for (const id of row.ids) found.set(id, row)
@@ -139,6 +139,20 @@ export class DesktopList {
   }
 }
 
+/** The sidebar of Claude Desktop does not list the runs of a scheduled task. Here the newest run of each task is listed while it waits for the user. */
+function withoutOldRuns(rows: Row[]): Row[] {
+  const newest = new Map<string, Row>()
+  for (const row of [...rows].sort((a, b) => a.startedAt - b.startedAt || a.desktopId.localeCompare(b.desktopId))) if (row.taskId) newest.set(row.taskId, row)
+  return rows.map(row => {
+    if (!row.isTaskRun || !row.isListed) return row
+    const isNewest = newest.get(row.taskId) === row
+    return { ...row, isListed: isNewest && row.needs !== null, taskRun: isNewest ? 'newest' : 'older' }
+  })
+}
+
+/** A task started this chat by its plan. When the user wrote in it too, or when the task is deleted, it is a normal chat. */
+const isRunOfTask = (data: any): boolean => typeof data.scheduledTaskId === 'string' && data.personWroteAfterStart !== true && !(data.scheduledTaskDeleted === true && data.isArchived !== true)
+
 /** Claude Desktop writes a short note after each turn. A note of an older turn does not count. */
 function needsOf(data: any): DesktopSession['needs'] {
   const note = data.postTurnSummary
@@ -151,6 +165,6 @@ function rowOf(data: any): Row | null {
   if (typeof data?.sessionId !== 'string' || typeof data.cliSessionId !== 'string') return null
   return {
     desktopId: data.sessionId, title: typeof data.title === 'string' ? data.title : '', cwd: typeof data.cwd === 'string' ? data.cwd : '', startedAt: Number(data.createdAt) || 0, isListed: data.isArchived !== true, isPinned: data.isStarred === true,
-    at: Number(data.lastActivityAt) || 0, needs: needsOf(data), ids: [data.cliSessionId], oldIds: Array.isArray(data.priorCliSessionIds) ? data.priorCliSessionIds.filter((id: unknown) => typeof id === 'string' && id !== data.cliSessionId) : [],
+    at: Number(data.lastActivityAt) || 0, needs: needsOf(data), ids: [data.cliSessionId], taskId: typeof data.scheduledTaskId === 'string' ? data.scheduledTaskId : '', isTaskRun: isRunOfTask(data), oldIds: Array.isArray(data.priorCliSessionIds) ? data.priorCliSessionIds.filter((id: unknown) => typeof id === 'string' && id !== data.cliSessionId) : [],
   }
 }

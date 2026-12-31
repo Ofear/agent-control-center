@@ -69,6 +69,34 @@ describe('the first look after an install or a restart', () => {
     expect(cards('a').map(card => card.state)).toEqual(['resolved'])
   })
 
+  test('a run of a scheduled task stays in the list while it needs the user, and a run with the mod is always there', async () => {
+    const { engine, sync, session } = await makeWorld(['newest', 'older', 'live'])
+    const take = (name: string, taskRun: 'newest' | 'older') => engine.takeSnapshots([snapshot(name, { live: null, isListed: false, taskRun })])
+    await take('live', 'older')
+    expect(session('live').isListed).toBe(false)
+    sync('live')
+    await take('live', 'older')
+    expect(session('live').isListed).toBe(true)
+    for (const name of ['newest', 'older']) {
+      sync(name, { events: [answer(name, Date.now() - 1000)] })
+      engine.saveSession({ ...session(name), bridgeSeenAt: null })
+      await take(name, name as 'newest')
+    }
+    expect([session('newest').isListed, session('older').isListed]).toEqual([true, false])
+    engine.updateCard(`${session('newest').id}|text|turn-newest`, { state: 'resolved' })
+    await take('newest', 'newest')
+    expect(session('newest').isListed).toBe(false)
+  })
+
+  test('a new result moves its card up', async () => {
+    const { sync, cards } = await makeWorld(['a'])
+    const work = (turn: string, at: number) => sync('a', { events: [event('a', 'turn.started', { turnId: turn, text: 'Go' }, at), event('a', 'file.changed', { path: `/repo/${turn}.ts`, tool: 'Edit' }, at + 1), event('a', 'turn.completed', { turnId: turn, answer: 'Ready.', reason: 'answer' }, at + 2)] })
+    const now = Date.now()
+    work('one', now - 5000)
+    work('two', now - 1000)
+    expect(cards('a').filter(card => card.kind === 'review').map(card => card.createdAt)).toEqual([now - 998])
+  })
+
   test('closing a chat keeps its question, and a question that an older version closed comes back', async () => {
     const db = new Database(':memory:')
     const { engine, sync, cards } = await makeWorld(['a'], db)

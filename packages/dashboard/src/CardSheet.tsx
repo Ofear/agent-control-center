@@ -65,7 +65,7 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
 
   return (
     <article className="sheet" aria-label="Open point">
-      <div className="line"><span title={`Why it is here: ${priorityOf(card, session, Date.now()).reasons.join(', ')}`}><Mark {...markOf(card)} /></span><Age at={card.createdAt} />{card.confidence === 'inferred' && <span className="hint" title="Claude did not mark it as a question.">from Claude's last message</span>}</div>
+      <div className="line"><span title={`About this card: ${priorityOf(card, session, Date.now()).reasons.join(', ')}`}><Mark {...markOf(card)} /></span><Age at={card.createdAt} />{card.confidence === 'inferred' && <span className="hint" title="Claude did not mark it as a question.">from Claude's last message</span>}</div>
       <h2 dir="auto">{card.title}</h2>
       <p className="where"><button className="link" onClick={() => onOpenSession(session.id)}>{nameOf(session)}</button>{placeText(session, app.maps) && ` · ${placeText(session, app.maps)}`}{branchText(session) && <> · <code>{branchText(session)}</code></>}</p>
       {card.scopeNote && <p><b>{card.scopeNote}</b></p>}

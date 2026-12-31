@@ -113,6 +113,7 @@ test('number keys do nothing while the settings are open', async ({ page }) => {
 })
 
 test('several choices are sent together', async ({ page }) => {
+  await page.getByRole('button', { name: 'Show all', exact: true }).click()
   await page.locator('.home .point', { hasText: 'Which checks should run' }).first().click()
   await page.getByLabel(/Totals/).check()
   await page.getByLabel(/Names/).check()

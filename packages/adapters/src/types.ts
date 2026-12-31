@@ -14,6 +14,8 @@ export type SessionSnapshot = {
   /** False for archived sessions and old terminal sessions: Claude Desktop does not list them. */
   isListed?: boolean
   isPinned?: boolean
+  /** A run of a scheduled task. The newest one is listed while it needs the user, an older one only in case of danger. */
+  taskRun?: 'newest' | 'older'
   /** What Claude Desktop says that the chat needs from the user after its last turn. */
   needs?: { action: string; detail: string } | null
   live: null | { status: 'busy' | 'waiting' | 'idle'; waitingFor?: string }
