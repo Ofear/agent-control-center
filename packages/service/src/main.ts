@@ -85,6 +85,7 @@ async function main() {
   const summaries = new Summaries(engine, askModel, limit)
   const briefings = new Briefings(engine, askModel, limit)
   const installer = new BridgeInstaller(dataDir, modSource)
+  if (!isExample) engine.isModInstalled = () => installer.state().installed
   const phoneNews = new PhoneNews(engine, auth)
   let snapshots: SessionSnapshot[] = []
   const written = new Map<string, string>()

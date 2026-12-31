@@ -3,9 +3,10 @@ import { existsSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { promisify } from 'node:util'
-import { oneLine, ownWords, readNextStep, shorten, type AgentEvent, type Capabilities, type Health, type NextStep } from '@acc/core'
+import { oneLine, ownWords, readNextStep, shorten, type AgentEvent, type Capabilities, type ChatFacts, type Health, type NextStep } from '@acc/core'
 import { desktopFolderOf, DesktopList, findDesktopEngine, isSpareFolder, programPathsOf, type DesktopSession } from './desktop'
-import { listChats, readMessages, type Message } from './transcripts'
+import { FactsReader } from './facts'
+import { listChats, readMessages, type Message, type SavedChat } from './transcripts'
 import type { AgentAdapter, OpenResult, SessionSnapshot, TranscriptLine } from './types'
 
 const run = promisify(execFile)
@@ -42,6 +43,8 @@ export class ClaudeAdapter implements AgentAdapter {
   private desktopCount = 0
   private readonly askedPids = new Set<number>()
   private triesLeft = 3
+  private inDesktop = new Map<string, DesktopSession>()
+  private readonly factsReader = new FactsReader()
 
   constructor(private readonly hostId: string, private readonly command = findClaude, private readonly desktop = new DesktopList()) {}
 
@@ -53,8 +56,12 @@ export class ClaudeAdapter implements AgentAdapter {
     ]
   }
 
-  capabilities(session: { nativeId: string; desktopId: string | null; isBridgeLive: boolean }): Capabilities {
+  capabilities(session: { nativeId: string; desktopId: string | null; isBridgeLive: boolean; isRunning?: boolean; hasMod?: boolean }): Capabilities {
     const canOpen = session.desktopId !== null || !this.commandError
+    // After a step back, a Desktop chat goes on under a new id. Opening it starts only the new one.
+    const isCurrent = this.inDesktop.get(session.nativeId)?.isCurrent ?? true
+    const wake = !session.isBridgeLive && !session.isRunning && session.hasMod !== false && isCurrent && desktopIdPattern.test(session.desktopId ?? '')
+    if (wake) return { read: true, live: false, open: true, reply: false, wake, guard: false, why: 'This chat sleeps. Your answer opens it in Claude Desktop, and then it goes on.' }
     return session.isBridgeLive
       ? { read: true, live: true, open: canOpen, reply: true, guard: true, why: 'The Claude mod is connected.' }
       : { read: true, live: false, open: canOpen, reply: false, guard: false, why: 'This session does not run the Claude mod, so it is read-only here. A session loads the mod when it starts.' }
@@ -64,6 +71,7 @@ export class ClaudeAdapter implements AgentAdapter {
     const [live, history] = await Promise.all([this.readLive(), this.readHistory()])
     await this.learnDesktopFolder(live)
     const desktop = await this.desktop.read()
+    this.inDesktop = desktop
     this.desktopCount = new Set([...desktop.values()].map(session => session.desktopId)).size
     const found = new Map(history.filter(snapshot => !isSpareFolder(snapshot.cwd)).map(snapshot => [snapshot.nativeId, snapshot]))
     for (const row of live) {
@@ -114,9 +122,10 @@ export class ClaudeAdapter implements AgentAdapter {
       const chats = await listChats()
       this.historyError = ''
       this.historyAt = Date.now()
+      const byId = new Map(chats.map(chat => [chat.id, chat]))
       this.history = chats.filter(chat => chat.cwd).map(chat => ({
-        nativeId: chat.id, hostId: this.hostId, title: shorten(oneLine(chat.title || 'Untitled session'), 90), cwd: chat.cwd,
-        branch: chat.branch, surface: chat.isScript ? 'sdk' : 'unknown', goal: chat.firstPrompt, startedAt: chat.startedAt, updatedAt: chat.updatedAt, live: null,
+        nativeId: chat.id, hostId: this.hostId, title: shorten(oneLine(chat.title || firstRequest(chat, byId) || 'Untitled session'), 90), cwd: chat.cwd,
+        branch: chat.branch, surface: chat.isScript ? 'sdk' : 'unknown', goal: firstRequest(chat, byId), startedAt: chat.startedAt, updatedAt: chat.updatedAt, live: null,
       }))
       return this.history
     } catch (error) {
@@ -127,6 +136,14 @@ export class ClaudeAdapter implements AgentAdapter {
 
   async readEvents(nativeId: string, cwd: string, live: SessionSnapshot['live']): Promise<AgentEvent[]> {
     return eventsFrom(await readMessages(nativeId, 400), nativeId, live)
+  }
+
+  async facts(nativeId: string): Promise<ChatFacts> {
+    const own = this.inDesktop.get(nativeId)
+    const facts = await this.factsReader.read([...(own?.oldIds ?? []).filter(id => id !== nativeId), nativeId], own?.isCopy ? own.startedAt : 0)
+    const known = new Map((own?.prs ?? []).map(pr => [pr.url, pr]))
+    const others = facts.prs.filter(pr => !known.has(pr.url)).map(pr => ({ ...pr, title: '', state: 'unknown' as const, note: '' }))
+    return { ...facts, prs: [...known.values(), ...others] }
   }
 
   async transcript(nativeId: string, cwd: string): Promise<TranscriptLine[]> {
@@ -148,6 +165,14 @@ export class ClaudeAdapter implements AgentAdapter {
       return { ok: false, detail: shorten(oneLine(String((error as { stderr?: string }).stderr || error)), 300) }
     }
   }
+}
+
+/** After a step back, or in a copy of a chat, the file starts with a summary. The first request is in the file before it. */
+function firstRequest(chat: SavedChat, byId: Map<string, SavedChat>): string {
+  const seen = new Set<string>()
+  let at: SavedChat | undefined = chat
+  while (at && !at.firstPrompt && !seen.has(at.id)) { seen.add(at.id); at = byId.get(at.before) }
+  return at?.firstPrompt ?? ''
 }
 
 /** Gives a session the name and the place it has in Claude Desktop. A run that a script started has no person in it, so it is not in the normal list. */

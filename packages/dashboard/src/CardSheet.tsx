@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { priorityOf, type AttentionItem, type Briefing, type DecisionOption, type Impact } from '@acc/core'
+import { canTakeAnswer, priorityOf, type AttentionItem, type Briefing, type DecisionOption, type Impact } from '@acc/core'
 import type { SessionView } from '@acc/service/src/engine'
 import type { SubmitResult } from '@acc/service/src/actions'
+import { ChatNumbers, useFacts } from './ChatNumbers'
 import { Details } from './Details'
 import { useDraft } from './drafts'
 import { sameQuestions } from './filters'
@@ -31,10 +32,13 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
   const twins = useMemo(() => sameQuestions(card, app.cards, app.sessions), [card, app.cards, app.sessions])
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   useEffect(() => setConfirming(null), [card.revision])
+  const factsState = useFacts(session)
+  const [showOwnMessage, setShowOwnMessage] = useState(false)
   if (!session) return null
 
   const briefing = app.settings.briefings ? card.briefing : null
-  const canReply = session.capabilities.reply && !isClosed(card)
+  const canReply = canTakeAnswer(session, card) && !isClosed(card)
+  const goal = briefing?.goal || goalText(session)
   const isSending = isBusy || ['sending', 'acknowledged'].includes(card.state)
   const isDueAgain = card.state === 'deferred' && (card.snoozedUntil ?? 0) <= Date.now()
   const isPermission = card.kind === 'permission'
@@ -69,6 +73,7 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
   return (
     <article className="sheet" aria-label="Open point">
       <div className="line"><span title={`About this card: ${priorityOf(card, session, Date.now()).reasons.join(', ')}`}><Mark {...markOf(card)} /></span><Age at={card.createdAt} />{card.confidence === 'inferred' && <span className="hint" title="Claude did not mark it as a question.">from Claude's last message</span>}</div>
+      {goal && <p className="goal" dir="auto"><b>Goal:</b> {goal}</p>}
       <h2 dir="auto">{card.title}</h2>
       <p className="where"><button className="link" onClick={() => onOpenSession(session.id)}>{nameOf(session)}</button>{placeText(session, app.maps) && ` · ${placeText(session, app.maps)}`}{branchText(session) && <> · <code>{branchText(session)}</code></>}</p>
       {card.scopeNote && <p><b>{card.scopeNote}</b></p>}
@@ -77,10 +82,11 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
       {isClosed(card) && sentText.length > 60 && <div className="said"><h3>You answered</h3><LongText text={sentText} lines={6} /></div>}
       {question && <p dir="auto">{question}</p>}
       {briefing ? <BriefingText briefing={briefing} /> : app.settings.briefings && card.briefingState === 'making' && <p className="hint" role="status">Writing a short briefing for you…</p>}
+      <button className="link" onClick={() => setShowOwnMessage(!showOwnMessage)} aria-expanded={showOwnMessage}>{showOwnMessage ? 'Hide your last message' : 'Show your last message'}</button>
+      {showOwnMessage && <div className="said"><h3>You wrote</h3><LongText text={factsState.facts ? factsState.facts.lastMessage || 'You did not write in this chat.' : factsState.hasProblem ? 'The chat could not be read.' : 'Reading…'} lines={12} /></div>}
       {briefing && card.body && !isPermission && <button className="link" onClick={() => setShowMessage(!showMessage)} aria-expanded={showMessage}>{showMessage ? 'Hide the last message' : 'Show the last message of the agent'}</button>}
       {card.body && (!briefing || isPermission || showMessage) && <div className="said"><h3>{isPermission ? 'What Claude wants to do' : isPlan ? 'The plan' : 'Claude wrote'}</h3>{isPermission ? <pre className="exact">{card.body}</pre> : <LongText text={card.body} lines={12} />}</div>}
       {!isClosed(card) && (!card.body || isPlan) && <p className="hint">{card.whyNow}</p>}
-      {goalText(session) && <div className="asked"><h3>You asked for</h3><LongText text={goalText(session)} lines={3} /></div>}
 
       {!isClosed(card) && <div className="answers">
         {isPermission && <button className="choice main" onClick={open} disabled={!session.capabilities.open}><b>{isPhone ? openWord : 'Open it in Claude'}</b><span>{session.capabilities.open ? 'Only Claude can take this OK.' : 'This chat cannot be opened from here. Go to it in Claude.'}</span></button>}
@@ -89,6 +95,7 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
         {twins.length > 0 && canReply && <fieldset className="twins"><legend>{twins.length} other {twins.length === 1 ? 'session asks' : 'sessions ask'} the same. Send your answer there too:</legend>{twins.map(twin => <label key={twin.id}><input type="checkbox" checked={chosen.has(twin.id)} onChange={event => setChosen(current => { const next = new Set(current); if (event.target.checked) next.add(twin.id); else next.delete(twin.id); return next })} />{nameOf(app.sessions.get(twin.sessionId)!)}</label>)}</fieldset>}
         {!isPermission && !hasForm && <OwnAnswer card={card} canReply={canReply} isBusy={isSending} onSend={text => send({ text })} />}
         {!canReply && !isPermission && <><button className="button strong big" onClick={open} disabled={!session.capabilities.open}>{isPhone ? openWord : 'Answer in Claude'}</button><ReadOnlyHint session={session} app={app} onSettings={onSettings} /></>}
+        {canReply && session.capabilities.wake && <p className="hint">{session.capabilities.why}</p>}
         <Problem text={problem} />
         {isPhone && isOpened && <p className="hint" role="status">The chat is open on the computer.</p>}
         <div className="small-actions">
@@ -100,8 +107,10 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
       </div>}
       {isClosed(card) && <button className="button" onClick={onNext}>Next open point</button>}
 
+      <ChatNumbers {...factsState} />
       <ImpactSummary session={session} app={app} onShowMap={onShowMap} />
       <Progress session={session} />
+      {session.goal && <Section title="Your first message"><LongText text={session.goal} lines={4} /></Section>}
       {card.relatedSessions.length > 0 && <Section title="Other sessions in this">{card.relatedSessions.map(id => { const other = app.sessions.get(id); return other && <p key={id}><button className="link" onClick={() => onOpenSession(id)}>{nameOf(other)}</button> · {stateOf(other).label}</p> })}</Section>}
       {evidence.length > 0 && <Section title="Files and links"><ul className="facts-list">{evidence.map((item, index) => <li key={index}><span>{item.label}</span> {/^https:\/\/github\.com\//.test(item.detail) ? <a href={item.detail} target="_blank" rel="noreferrer">{item.detail}</a> : item.detail} <Age at={item.at} /></li>)}</ul></Section>}
       <Details session={session} />

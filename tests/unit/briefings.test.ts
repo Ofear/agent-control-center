@@ -4,7 +4,7 @@ import { Briefings } from '../../packages/service/src/briefings'
 import { tabView } from '../../packages/service/src/tab'
 import { event, makeWorld, question, snapshot } from '../helpers'
 
-const text: Briefing = { about: 'The page needs a colour.', done: ['The page is ready.'], wants: 'Say go or stop.', answers: [{ label: 'Go', reply: 'Go. Run the tests and push it.', effect: 'The agent pushes the work.' }, { label: 'Stop', reply: 'Stop here.', effect: 'Nothing changes.' }] }
+const text: Briefing = { goal: 'Build the report page', about: 'The page needs a colour.', done: ['The page is ready.'], wants: 'Say go or stop.', answers: [{ label: 'Go', reply: 'Go. Run the tests and push it.', effect: 'The agent pushes the work.' }, { label: 'Stop', reply: 'Stop here.', effect: 'Nothing changes.' }] }
 /** Only the alphabet, in two parts, so no scanner takes it for a real key. */
 const madeUpKey = ['ghp', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('_')
 const ends = (name: string, answer: string, at = Date.now()) => event(name, 'turn.completed', { turnId: `t-${name}`, answer, reason: 'answer' }, at)

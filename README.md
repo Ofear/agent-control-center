@@ -17,7 +17,7 @@ You need **Node.js** 22.13 or newer (https://nodejs.org), **Git**, and Claude Co
 claude plugin install control-center --marketplace Ofear/agent-control-center
 ```
 
-Then start a **new** chat. In Claude Desktop the tab **Control Center** opens by itself next to the chat. It shows the chats that wait for you, with buttons for the answer, and the last active chats. Press **Open the big page** for the full page in your browser. In a terminal, type `/control-center` to open the page.
+Then start a **new** chat. In Claude Desktop the tab **Control Center** opens by itself next to the chat. It shows the chats that wait for you, with the goal of each chat and buttons for the answer, and the last active chats. Press **Open the big page** for the full page in your browser. In a terminal, type `/control-center` to open the page.
 
 | Command | What it does |
 |---|---|
@@ -63,6 +63,10 @@ On Linux, Tailscale can say that you have no rights. Then run `sudo tailscale se
 ## Good to know
 
 You see the same sessions as in the sidebar of Claude Desktop, plus terminal sessions that run now. The filter **List** in "All chats" also shows archived and old terminal sessions.
+
+**A chat that sleeps:** Claude Desktop stops the program of a chat that is off the screen for some time. Your answer then opens this chat for some seconds, until it works again. When you pressed the button in the tab, Claude Desktop then shows your chat again. After an answer from the big page or the phone, the opened chat stays on the screen. With several answers, the chats open one after the other.
+
+**What you see about a chat:** its goal (your first message), your last message, the turns, the tokens, the cost, its pull requests with their state, and links to Slack, issues, documents and designs. The cost is an estimate with the prices of the Claude API. With a plan at a fixed price you do not pay it. The state of a pull request comes from GitHub, through the `gh` program and your own login, when you open a card. Without `gh` you see the last state that Claude Desktop knows.
 
 While the page is closed, the mod saves the events and sends them later. A scope with **Block** still works.
 
@@ -124,8 +128,8 @@ This is **not a full wall**. After you allow a shell command, it can change any 
 | AI summaries of all chats in a project | off | Settings |
 | Briefings and summaries made before you look | 60 per hour | Settings |
 | Answers on the way per session | 1 | no |
-| Answer is "not clear" | after 20 seconds with no result | no |
-| Message is "not sent" | when the session does not take it in 30 seconds | no |
+| Answer is "not clear" | after 20 seconds with no result, or when a chat took it and does not start to work in 60 seconds | no |
+| Message is "not sent" | when the session does not take it in 30 seconds. A chat that sleeps gets 90 seconds, because it must start first | no |
 | Login link, and the code for a phone | works one time, for 5 minutes | no |
 | Message on the phone | after a chat waits for 10 seconds and nobody opened it on the page. Not in the quiet time. Chats at the same moment are one message. When the network fails, it tries again every 30 seconds, up to 20 times | quiet time in Settings |
 | "No connection" | when the program does not answer for 8 seconds, or says nothing for 45 seconds | no |

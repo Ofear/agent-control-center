@@ -1,10 +1,13 @@
-import type { AttentionItem, Briefing, NextStep, DecisionOption, Question } from './types'
+import type { AttentionItem, Briefing, NextStep, DecisionOption, Question, Session } from './types'
 
 export const shorten = (text: string, max: number) => (text.length <= max ? text : text.slice(0, max - 1).trimEnd() + '…')
 /** Runs a job for each item, some at the same time. */
 export async function inGroups<T>(items: T[], size: number, job: (item: T) => Promise<unknown>) {
   for (let start = 0; start < items.length; start += size) await Promise.all(items.slice(start, start + size).map(job))
 }
+
+/** A chat that sleeps can take a new message after it was opened. A question or a plan ended together with its program. */
+export const canTakeAnswer = ({ capabilities }: Session, card?: AttentionItem) => capabilities.reply || (capabilities.wake === true && !card?.requestId)
 
 export const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 
@@ -15,6 +18,21 @@ export function firstSentence(text: string, max = 160): string {
   const plain = oneLine(text.replace(/```[\s\S]*?```/g, ' ').replace(/[*_#`>|]/g, ''))
   const end = plain.search(/[.!?](\s|$)/)
   return shorten(end > 0 ? plain.slice(0, end + 1) : plain, max)
+}
+
+/** Commands that change Claude Code itself. They are no request to the agent. */
+export const isSettingCommand = (text: string) => /^\/(model|effort|fast|config|clear|compact|context|cost|usage|status|statusline|permissions|mcp|plugin|plugins|reload-plugins|login|logout|resume|rename|theme|output-style|hooks|agents|memory|help|exit|doctor|add-dir|ide|vim|keybindings|terminal-setup|control-center)(\s|$)/.test(text.trim())
+
+/** "/api/orders" is an address of a page. It tells something, so it stays. */
+const isFilePath = (path: string) => /^@?(~|[A-Za-z]:|[\\/](home|Users|root|mnt|opt|usr|var|tmp|etc)[\\/])/.test(path) || /\.[A-Za-z]\w{0,7}$/.test(path)
+
+/** The first request in one short line. Files keep only their name, because a full path tells nothing about the goal. */
+export function goalLine(goal: string, max = 140): string {
+  const nameOf = (path: string) => path.split(/[\\/]/).at(-1)!
+  const withNames = goal.replace(/@"([^"\n]+)"/g, (_, path: string) => nameOf(path)).replace(/(?<![\w:/\\.])@?(?:~|[A-Za-z]:)?(?:[\\/][^\s"\\/]+){2,}/g, path => (isFilePath(path) ? nameOf(path) : path))
+  const plain = withNames.replace(/```\w*/g, ' ').replace(/^[\s#>*-]+/gm, ' ')
+  const line = oneLine(plain)
+  return isSettingCommand(line) ? '' : shorten(line, max)
 }
 
 /** The question an agent wrote at the end of its text, or null when it did not ask. */

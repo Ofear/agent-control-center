@@ -1,4 +1,4 @@
-import { kindNames, type AttentionItem, type AttentionKind, type ComponentKind, type Session } from '@acc/core'
+import { goalLine, kindNames, type AttentionItem, type AttentionKind, type ComponentKind, type Session } from '@acc/core'
 
 export type Tone = 'run' | 'wait' | 'alert' | 'review' | 'merge' | 'calm' | 'danger'
 
@@ -49,8 +49,8 @@ export const branchText = (session: Session) => (['HEAD', 'main', 'master', 'dev
 export const projectText = (session: Session, maps: Map<string, { project: { label: string } }>) => maps.get(session.projectId)?.project.label ?? ''
 export const placeText = (session: Session, maps: Map<string, { project: { label: string } }>) => [projectText(session, maps), featureText(session)].filter(text => text && text !== 'No project').join(' · ')
 
-/** The first request. A plain command such as "/model" tells nothing. */
-export const goalText = (session: Session) => (/^\/\S*$/.test(session.goal.trim()) ? '' : session.goal)
+/** The first request, in one line. */
+export const goalText = (session: Session) => goalLine(session.goal)
 
 /** These cards need an answer. The other cards are only something to look at. */
 export { isAsk } from '@acc/core'

@@ -1,4 +1,4 @@
-import type { AgentEvent, Capabilities, ComponentKind, EventKind, Health, ProjectComponent, ProjectEdge, Question } from '@acc/core'
+import type { AgentEvent, Capabilities, ComponentKind, EventKind, Health, ProjectComponent, ProjectEdge, Question, ChatFacts, ChatPullRequest } from '@acc/core'
 import type { AgentAdapter, OpenResult, SessionSnapshot, TranscriptLine } from './types'
 
 /** Example data only. The service uses it with `--fixtures`, in its own database, under a clear banner. */
@@ -91,11 +91,22 @@ export class ExampleAdapter implements AgentAdapter {
     const session = this.sessions.find(item => item.nativeId === nativeId)
     return session ? [{ role: 'user', text: session.goal, tools: [], at: session.startedAt }, { role: 'assistant', text: `I work on it. First I read ${session.feature.files[0]}.`, tools: ['Read'], at: session.updatedAt }] : []
   }
+  async facts(nativeId: string): Promise<ChatFacts> {
+    const session = this.sessions.find(item => item.nativeId === nativeId)!
+    const size = 1 + (Number(nativeId.slice(-4)) % 9)
+    const pr = (number: number, state: ChatPullRequest['state'], note: string, isOwn = true): ChatPullRequest => ({ url: `https://github.com/example/${session.feature.project}/pull/${number}`, repo: `example/${session.feature.project}`, number, title: session.goal, state, note, isOwn })
+    return {
+      startedAt: session.startedAt, turns: size * 7, lastMessage: 'Go on, but keep the old address of the page.', models: ['claude-opus-5-6', 'claude-haiku-5-5'], cost: size * 3.4, isCostPartial: false,
+      tokens: { written: size * 41_000, fresh: size * 210_000, reread: size * 9_300_000, total: size * 9_551_000 },
+      prs: [pr(200 + size, 'open', '1 check failed'), pr(180 + size, 'draft', ''), pr(120 + size, 'merged', ''), pr(90 + size, 'merged', '', false)],
+      links: [{ url: `https://example.atlassian.net/browse/DEMO-${100 + size}`, kind: 'Issue', label: `DEMO-${100 + size}` }, { url: 'https://example.slack.com/archives/C000/p1798700000000000', kind: 'Slack', label: 'Message of 31 Dec 09:33' }],
+    }
+  }
   /** The example never asks a real model. */
   askModel = async (_task: string, _schema: object, data: unknown) => {
     const { chatName, openPoint, knownAnswers } = data as { chatName: string; openPoint: string; knownAnswers: string[] }
     await new Promise(resolve => setTimeout(resolve, 200))
-    return { about: `This chat works on: ${chatName}.`, done: ['The first part is ready, and its 12 tests pass.', 'Not done: the page was not opened in a real browser.'], wants: `The agent needs your answer: ${openPoint}`, answers: knownAnswers.map(label => ({ label, reply: label, effect: 'The agent goes on with this.' })) }
+    return { goal: chatName, about: `This chat works on: ${chatName}.`, done: ['The first part is ready, and its 12 tests pass.', 'Not done: the page was not opened in a real browser.'], wants: `The agent needs your answer: ${openPoint}`, answers: knownAnswers.map(label => ({ label, reply: label, effect: 'The agent goes on with this.' })) }
   }
   async open(): Promise<OpenResult> { return { ok: false, detail: 'This is an example session. There is nothing to open.' } }
 

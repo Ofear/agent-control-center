@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { formatAge, type AttentionItem } from '@acc/core'
 import type { SessionView } from '@acc/service/src/engine'
 import type { Queued } from './filters'
-import { isAsk, markOf, nameOf, placeText, stateOf } from './labels'
+import { goalText, isAsk, markOf, nameOf, placeText, stateOf } from './labels'
 import type { AppState } from './store'
 import { Age, Mark } from './ui'
 
@@ -52,7 +52,7 @@ export function Home({ app, shown, queue, waiting, search, selectedCard, selecte
               <button className={`point note ${mark.tone === 'danger' ? 'danger' : index < strongNotes || asks.length <= fewNotes ? '' : 'quiet'} ${selectedCard === card.id ? 'on' : ''}`} onClick={() => onCard(card)}>
                 <span className="note-top"><b dir="auto">{nameOf(session)}</b><time title={new Date(card.createdAt).toLocaleString()}>{formatAge(Date.now() - card.createdAt) === 'now' ? 'new' : `waits ${formatAge(Date.now() - card.createdAt)}`}</time></span>
                 <strong dir="auto">{card.title}</strong>
-                {app.settings.briefings && card.briefing && <span className="note-about" dir="auto">{card.briefing.about}</span>}
+                {noteText(card, session, app.settings.briefings) && <span className="note-about" dir="auto">{noteText(card, session, app.settings.briefings)}</span>}
                 <span className="note-foot">{[card.scopeNote || card.kind !== 'decision' ? mark.label : '', placeText(session, app.maps), ['failed', 'uncertain'].includes(card.state) ? card.stateNote : ''].filter(Boolean).join(' · ')}</span>
               </button>
             </li>
@@ -69,6 +69,13 @@ export function Home({ app, shown, queue, waiting, search, selectedCard, selecte
       {!sessions.length && <p className="nothing">{app.sessions.size ? 'No chat fits your search.' : 'No chat was found yet. New Claude Code chats show up here.'}</p>}
     </div>
   )
+}
+
+/** The goal tells what the chat is for. Without one, the briefing does. */
+function noteText(card: AttentionItem, session: SessionView, hasBriefings: boolean): string {
+  const briefing = hasBriefings ? card.briefing : null
+  const goal = briefing?.goal || goalText(session)
+  return goal ? `Goal: ${goal}` : (briefing?.about ?? '')
 }
 
 const resultText = (card: AttentionItem) => (card.kind === 'review' ? card.title.replace(' ready to look at', '') : card.title)

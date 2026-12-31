@@ -56,7 +56,7 @@ test('frontend only: the backend plan is red, the answer arrives, and the plan l
   const tests = page.locator('.part-node', { hasText: 'Tests' })
   await expect(tests).toHaveClass(/downstream/)
   await expect(tests).not.toHaveClass(/actual|out/)
-  await expect(page.locator('.asked')).toContainText('Change the patient profile layout to be more compact')
+  await expect(page.locator('.goal')).toContainText('Change the patient profile layout to be more compact')
   await page.locator('.choice-box.main .choice').click()
   await expect(page.locator('.status.resolved')).toContainText('Keep the approved scope')
   await expect(backend).not.toHaveClass(/planned/)
@@ -327,7 +327,7 @@ test('the last active chats are on the first screen, the newest first', async ({
 })
 
 test('the briefing tells the story of the chat, and the message of the agent opens after a click', async ({ page }) => {
-  const note = page.locator('.home .note', { hasText: 'This chat works on' }).filter({ hasText: 'write the tests for it now' }).first()
+  const note = page.locator('.home .note', { hasText: 'Goal:' }).filter({ hasText: 'write the tests for it now' }).first()
   await expect(note).toBeVisible({ timeout: 15_000 })
   await note.click()
   const briefing = page.getByRole('region', { name: 'Briefing' })
@@ -337,6 +337,19 @@ test('the briefing tells the story of the chat, and the message of the agent ope
   await expect(page.locator('.said')).toHaveCount(0)
   await page.getByRole('button', { name: 'Show the last message of the agent' }).click()
   await expect(page.locator('.said')).toContainText('The first part works.')
+})
+
+test('a card shows the goal, the last message of the user, the numbers, the pull requests and the links', async ({ page }) => {
+  await page.locator('.home .note').first().click()
+  const sheet = page.locator('.sheet')
+  await expect(sheet.locator('.goal')).toHaveText(/^Goal: \w+/)
+  await expect(sheet.locator('.numbers')).toContainText(/Turns\d+Tokens[\d.]+M/)
+  await expect(sheet.locator('.numbers')).toContainText(/Cost at API prices\$[\d.]+/)
+  await expect(sheet.locator('.pr.merged')).toHaveCount(2)
+  await expect(sheet.locator('.prs', { hasText: 'checks failed' }).or(sheet.locator('.prs', { hasText: '1 check failed' }))).toBeVisible()
+  await expect(sheet.getByRole('link', { name: /^DEMO-\d+$/ })).toHaveAttribute('href', /atlassian\.net\/browse\/DEMO-/)
+  await sheet.getByRole('button', { name: 'Show your last message' }).click()
+  await expect(sheet.locator('.said').first()).toContainText('keep the old address of the page')
 })
 
 test('project impact: the parts that change come first, the others are closed, and a chat opens from its part', async ({ page }) => {

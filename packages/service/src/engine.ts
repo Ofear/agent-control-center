@@ -260,7 +260,7 @@ export class Engine extends EventEmitter {
   }
 
   private mergeSnapshot(session: Session, snapshot: SessionSnapshot): Session | null {
-    const next = { ...session, title: redact(snapshot.title) || session.title, goal: session.goal || redact(ownWords(snapshot.goal)), branch: (snapshot.live && this.lastStates.get(session.root)?.branch) || snapshot.branch || session.branch, lastEventAt: this.lastEventOf(session, snapshot), isListed: this.isInList(session, snapshot) }
+    const next = { ...session, title: redact(snapshot.title) || session.title, goal: redact(ownWords(snapshot.goal)) || session.goal, branch: (snapshot.live && this.lastStates.get(session.root)?.branch) || snapshot.branch || session.branch, lastEventAt: this.lastEventOf(session, snapshot), isListed: this.isInList(session, snapshot) }
     if (snapshot.desktopId) Object.assign(next, { desktopId: snapshot.desktopId, surface: 'desktop' })
     if (!this.isBridgeLive(session) && snapshot.live && this.adapter.provider === 'claude') {
       next.execution = snapshot.live.status === 'busy' ? 'running' : snapshot.live.status === 'waiting' ? 'blocked' : 'idle'
@@ -270,16 +270,19 @@ export class Engine extends EventEmitter {
     return JSON.stringify(next) === JSON.stringify(session) ? null : next
   }
 
+  /** The start of the program sets this. Without the mod, a chat that is opened cannot take an answer. */
+  isModInstalled = () => true
   private liveIds = new Set<string>()
   refreshConnections(live = this.liveIds) {
     // Before the first look, no chat is known as running. A check now would close the cards of all of them.
     if (live === this.liveIds && !this.lastSync) return
     this.liveIds = live
     const now = Date.now()
+    const hasMod = this.isModInstalled()
     for (const session of this.sessions.values()) {
       const isBridgeLive = this.isBridgeLive(session, now)
       const connection = isBridgeLive || live.has(session.id) ? 'live' : session.bridgeSeenAt && now - session.bridgeSeenAt < day ? 'disconnected' : 'historical'
-      const capabilities = this.adapter.capabilities({ nativeId: session.nativeId, desktopId: session.desktopId, isBridgeLive })
+      const capabilities = this.adapter.capabilities({ nativeId: session.nativeId, desktopId: session.desktopId, isBridgeLive, isRunning: live.has(session.id), hasMod })
       const isGone = connection !== 'live' && ['running', 'blocked', 'idle', 'discovered'].includes(session.execution)
       const execution = isGone ? (session.execution === 'running' || session.execution === 'blocked' ? 'unknown' : 'stopped') : session.execution
       if (connection === session.connection && execution === session.execution && JSON.stringify(capabilities) === JSON.stringify(session.capabilities)) continue

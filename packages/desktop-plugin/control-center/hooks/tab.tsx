@@ -1,6 +1,9 @@
 type Choice = { id: string; label: string; text: string; isBest: boolean }
 type Briefing = { about: string; done: string[]; wants: string }
-type Card = { id: string; sessionId: string; revision: number; name: string; title: string; text: string; age: string; foot: string; isDanger: boolean; note: string; briefing: Briefing | null; isBriefing: boolean; isOwn: boolean; canReply: boolean; canOpen: boolean; choices: Choice[] }
+type Card = { id: string; sessionId: string; revision: number; name: string; goal: string; title: string; text: string; age: string; foot: string; isDanger: boolean; note: string; briefing: Briefing | null; isBriefing: boolean; isOwn: boolean; canReply: boolean; canOpen: boolean; choices: Choice[] }
+type PullRequest = { url: string; repo: string; number: number; title: string; state: 'open' | 'draft' | 'merged' | 'closed' | 'unknown'; note: string; isOwn: boolean }
+type Facts = { turns: number; lastMessage: string; models: string[]; tokens: { total: number; written: number }; cost: number; isCostPartial: boolean; prs: PullRequest[]; links: { url: string; kind: string; label: string }[] }
+type Limit = { kind: string; percentUsed: number }
 type Chat = { id: string; name: string; note: string; place: string; age: string; tone: 'run' | 'ask' | 'review' | 'calm'; isOwn: boolean; canOpen: boolean }
 type View = { asks: Card[]; looks: Card[]; recent: Chat[]; running: number; chats: number; isReading?: boolean }
 export type Program = { config: { url: string; token: string } | null; sessionId: string; start: () => Promise<string>; openPage: () => Promise<string> }
@@ -14,6 +17,8 @@ const colors = {
   quiet: { back: '#f2cc4726', text: undefined, soft: undefined },
   danger: { back: '#b93325', text: '#ffffff', soft: '#ffe3de' },
 }
+const stateColors = { open: '#2fa56e', draft: 'inactive', merged: '#8d91ee', closed: '#d4553f', unknown: 'inactive' }
+const limitNames: Record<string, string> = { five_hour: '5 hours', seven_day: 'the week' }
 const dotColors = { run: '#2fa56e', ask: '#d9ad1c', review: '#8d91ee', calm: 'inactive' }
 /** With many cards only the first ones have the strong color, so the top still stands out. The page does the same. */
 const fewCards = 6
@@ -21,6 +26,7 @@ const strongCards = 3
 const twoColumns = 76
 /** More rows are behind a button, so the last active chats are easy to reach. */
 const firstRows = 4
+const firstLinks = 8
 
 let view: View | null = null
 let lastText = ''
@@ -38,8 +44,27 @@ let openCard: string | null = null
 let showsAll = false
 /** With a briefing, the message of the agent is closed until the user wants it. */
 let showsMessage = false
+let showsOwnMessage = false
+/** The numbers and links of the open chat. Null while they are read. */
+let facts: Facts | null = null
+let factsProblem = ''
+let showsAllLinks = false
+/** How much of the plan is used. Empty without a plan. */
+let limits: Limit[] = []
 
 const count = (number: number, one: string, many: string) => `${number} ${number === 1 ? one : many}`
+/** 278_400_000 becomes "278M". */
+export function shortNumber(number: number): string {
+  // 999_700 is "1M", not "1000K".
+  const [size, sign] = number >= 999.5e6 ? [1e9, 'B'] : number >= 999.5e3 ? [1e6, 'M'] : number >= 1e3 ? [1e3, 'K'] : [1, '']
+  const part = number / Number(size)
+  return `${part < 10 && sign ? Number(part.toFixed(1)) : Math.round(part)}${sign}`
+}
+export function costText({ cost, isCostPartial }: Pick<Facts, 'cost' | 'isCostPartial'>): string {
+  if (cost < 0.01) return isCostPartial ? 'cost not known' : 'less than $0.01 at API prices'
+  return `${isCostPartial ? 'more than' : 'about'} $${cost < 10 ? cost.toFixed(2) : Math.round(cost)} at API prices`
+}
+
 function redraw($: any) {
   $.ui.invalidate('ui.render')
 }
@@ -68,6 +93,7 @@ async function readTab($: any, program: Program) {
   try {
     const text = await ask($, program, '', { sessionId: program.sessionId })
     failedTries = 0
+    await readLimits($)
     if (text === lastText) return
     lastText = text
     view = JSON.parse(text)
@@ -80,6 +106,34 @@ async function readTab($: any, program: Program) {
     lastText = ''
     redraw($)
   }
+}
+
+async function readLimits($: any) {
+  const usage = await $.session.usage().catch(() => null)
+  const now: Limit[] = (usage?.rateLimits ?? []).filter((limit: Limit) => limitNames[limit.kind]).map(({ kind, percentUsed }: Limit) => ({ kind, percentUsed: Math.round(percentUsed) }))
+  if (!usage || JSON.stringify(now) === JSON.stringify(limits)) return
+  limits = now
+  redraw($)
+}
+
+/** Reads the numbers of the open chat. The user can open another card before the answer comes. */
+async function readFacts($: any, program: Program, card: Card) {
+  facts = null
+  factsProblem = ''
+  showsAllLinks = false
+  const read = async (more = {}) => {
+    const found = JSON.parse(await ask($, program, '/facts', { id: card.sessionId, ...more }))
+    if (openCard !== card.id) return
+    facts = found
+    redraw($)
+  }
+  try {
+    await read()
+  } catch {
+    if (openCard === card.id) factsProblem = 'The numbers of this chat could not be read.'
+    return redraw($)
+  }
+  if (openCard === card.id && facts!.prs.length) await read({ withStates: true }).catch(() => {})
 }
 
 /** The first time the tab is on the screen, it starts the program. */
@@ -130,7 +184,7 @@ async function sendAnswer($: any, program: Program, card: Card, reply: { optionI
   confirming = ''
   sentCount += 1
   const key = `tab-${program.sessionId}-${await $.clock.now()}-${sentCount}`
-  const result = JSON.parse(await ask($, program, '/answer', { ...reply, sessionId: card.sessionId, cardId: card.id, revision: card.revision, key, confirmed }))
+  const result = JSON.parse(await ask($, program, '/answer', { ...reply, back: program.sessionId, sessionId: card.sessionId, cardId: card.id, revision: card.revision, key, confirmed }))
   if (!result.ok && result.code === 'confirm') confirming = confirmKey(card, reply.optionId)
   if (!result.ok) return result.message
   if (openCard === card.id) openCard = null
@@ -144,7 +198,7 @@ async function openChat($: any, program: Program, id: string): Promise<string> {
 }
 
 export function drawTab($: any, e: any, program: () => Program) {
-  const { Box, Text, Button, Input, Markdown } = $.ui.resolve(e)
+  const { Box, Text, Button, Input, Link, Markdown } = $.ui.resolve(e)
   const waiting = new Set(view?.asks.map(card => card.sessionId)).size
   const title = !view ? 'Control Center' : waiting ? count(waiting, 'chat waits for you', 'chats wait for you') : 'Nothing waits for you'
   const run = (job: () => Promise<string>) => () => act($, program(), job)
@@ -154,9 +208,11 @@ export function drawTab($: any, e: any, program: () => Program) {
     problem = ''
     goodNews = ''
     showsMessage = false
+    showsOwnMessage = false
     redraw($)
     // Most briefings are ready before. This makes one for a card that is far down in the list.
     const card = [...(view?.asks ?? []), ...(view?.looks ?? [])].find(item => item.id === cardId)
+    if (card) void readFacts($, program(), card)
     if (card && !card.briefing) void act($, program(), async () => { await ask($, program(), '/card', { id: card.id, do: 'brief' }); return '' })
   }
 
@@ -179,13 +235,14 @@ export function drawTab($: any, e: any, program: () => Program) {
   function drawHome({ asks, looks, recent, running, chats, isReading }: View) {
     const columns = e.props.bodyColumns >= twoColumns ? 2 : 1
     const rows = Array.from({ length: Math.ceil(asks.length / columns) }, (_, row) => asks.slice(row * columns, (row + 1) * columns))
-    const facts = [running && `${running} ${running === 1 ? 'runs' : 'run'} now`, looks.length && `${count(looks.length, 'result', 'results')} to look at`, count(chats, 'chat', 'chats'), isReading && 'still reading the older chats']
+    const counts = [running && `${running} ${running === 1 ? 'runs' : 'run'} now`, looks.length && `${count(looks.length, 'result', 'results')} to look at`, count(chats, 'chat', 'chats'), isReading && 'still reading the older chats']
     return (
       <Box flexDirection="column" gap={3} padding={2}>
         <Box flexDirection="row" justifyContent="space-between" alignItems="flex-start" gap={2}>
           <Box flexDirection="column" gap={0.5}>
             <Text size="title" weight="bold">{title}</Text>
-            <Text dimColor>{facts.filter(Boolean).join(' · ')}</Text>
+            <Text dimColor>{counts.filter(Boolean).join(' · ')}</Text>
+            {limits.length > 0 && <Text dimColor>{`Your plan: ${limits.map(limit => `${limit.percentUsed}% of ${limitNames[limit.kind]}`).join(', ')} used`}</Text>}
           </Box>
           <Button key="page" label="Open the big page" onPress={run(() => program().openPage())} />
         </Box>
@@ -216,7 +273,7 @@ export function drawTab($: any, e: any, program: () => Program) {
               <Box flexShrink={0}><Text color={color.soft} dimColor={!color.soft}>{card.age === 'now' ? 'new' : `waits ${card.age}`}</Text></Box>
             </Box>
             <Text color={color.text} size="heading" weight="bold" maxLines={4}>{card.title}</Text>
-            {card.briefing && <Text color={color.soft} dimColor={!color.soft} maxLines={2}>{card.briefing.about}</Text>}
+            {(card.goal || card.briefing) && <Text color={color.soft} dimColor={!color.soft} maxLines={2}>{card.goal ? `Goal: ${card.goal}` : card.briefing!.about}</Text>}
             {card.foot !== '' && <Text color={color.soft} dimColor={!color.soft} wrap="truncate-end">{card.foot}</Text>}
           </Box>
         </Button>
@@ -248,8 +305,10 @@ export function drawTab($: any, e: any, program: () => Program) {
           <Text dimColor>{card.age === 'now' ? 'new' : `waits ${card.age}`}</Text>
         </Box>
         <Box flexDirection="column" gap={0.5}>
+          {!!card.goal && <Text weight="semibold">{`Goal: ${card.goal}`}</Text>}
           <Text size="title" weight="bold">{card.title}</Text>
           <Text dimColor>{[card.isOwn ? 'This chat' : card.name, card.foot].filter(Boolean).join(' · ')}</Text>
+          <Text dimColor>{factsProblem || (facts ? numbersOf(facts) : 'Reading the numbers of this chat…')}</Text>
         </Box>
         {drawBriefing(card)}
         {card.note !== '' && <Text dimColor>{card.note}</Text>}
@@ -257,13 +316,40 @@ export function drawTab($: any, e: any, program: () => Program) {
         {card.choices.length > 0 && <Box flexDirection="column" gap={1}>{card.choices.map(choice => drawChoice(card, choice))}</Box>}
         {card.canReply && <Input key={`own-${card.id}`} rows={2} placeholder={card.choices.length ? 'Or write your own answer' : 'Write your answer'} submitLabel="send" onSubmit={(text: string) => { if (text.trim()) void act($, program(), () => answer($, program(), card, { text })) }} />}
         {drawSmallActions(card)}
+        {facts && facts.prs.length > 0 && drawPart(count(facts.prs.length, 'pull request', 'pull requests'), <Box flexDirection="column" gap={0.5}>{facts.prs.slice(0, showsAllLinks ? undefined : firstLinks).map(drawPullRequest)}</Box>)}
+        {facts && facts.links.length > 0 && drawPart('Links', <Box flexDirection="column" gap={0.5}>{facts.links.slice(0, showsAllLinks ? undefined : firstLinks).map(drawLink)}</Box>)}
+        {facts && Math.max(facts.prs.length, facts.links.length) > firstLinks && <Box flexDirection="row"><Button key="links" label={showsAllLinks ? 'Show fewer' : 'Show all'} onPress={() => { showsAllLinks = !showsAllLinks; redraw($) }} /></Box>}
       </Box>
     )
   }
 
+  function numbersOf(found: Facts) {
+    const { turns, tokens, cost, models } = found
+    const price = `${costText(found)}${limits.length && cost ? ', inside your plan' : ''}`
+    return [count(turns, 'turn', 'turns'), `${shortNumber(tokens.total)} tokens (${shortNumber(tokens.written)} written)`, price, models[0]?.replace('claude-', '')].filter(Boolean).join(' · ')
+  }
+
+  /** In a narrow tab the note is below the title, because both need the room. */
+  function drawPullRequest({ url, repo, number, title, state, note, isOwn }: PullRequest) {
+    const isWide = e.props.bodyColumns >= twoColumns
+    const more = [note, !isOwn && 'only mentioned'].filter(Boolean).join(', ')
+    return (
+      <Box key={url} flexDirection="row" gap={1}>
+        <Box flexShrink={0} width={11}><Text color={stateColors[state]}>{state === 'unknown' ? 'not known' : state}</Text></Box>
+        <Box flexShrink={0}><Link href={url} label={`${repo.split('/')[1]} #${number}`} /></Box>
+        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}><Text wrap="truncate-end">{title}</Text>{!isWide && more !== '' && <Text dimColor wrap="truncate-end">{more}</Text>}</Box>
+        {isWide && more !== '' && <Box flexShrink={0}><Text dimColor>{more}</Text></Box>}
+      </Box>
+    )
+  }
+
+  function drawLink({ url, kind, label }: Facts['links'][number]) {
+    return <Box key={url} flexDirection="row" gap={1}><Box flexShrink={0} width={11}><Text dimColor>{kind}</Text></Box><Link href={url} label={label} /></Box>
+  }
+
   function drawBriefing({ id, text, briefing, isBriefing }: Card) {
     const message = text !== '' && <Markdown key={`text-${id}`} text={text} />
-    if (!briefing) return <Box flexDirection="column" gap={1}>{isBriefing && <Text dimColor>Writing a short briefing for you…</Text>}{message}</Box>
+    if (!briefing) return <Box flexDirection="column" gap={1}>{isBriefing && <Text dimColor>Writing a short briefing for you…</Text>}{drawOwnMessage(id)}{message}</Box>
     return (
       <Box flexDirection="column" gap={1.5}>
         {drawPart('What this is about', <Text>{briefing.about}</Text>)}
@@ -272,9 +358,21 @@ export function drawTab($: any, e: any, program: () => Program) {
           <Text weight="bold">What it needs from you</Text>
           <Text>{briefing.wants}</Text>
         </Box>
+        {drawOwnMessage(id)}
         {text !== '' && <Box flexDirection="row"><Button key="message" plain label={showsMessage ? '▾ Hide the last message' : '▸ Show the last message of the agent'} onPress={() => { showsMessage = !showsMessage; redraw($) }} /></Box>}
         {showsMessage && message}
         <Text dimColor size="footnote">Short text by AI. It can be wrong.</Text>
+      </Box>
+    )
+  }
+
+  /** The button is there before the message is read, so the answers below it do not move while the user aims at one. */
+  function drawOwnMessage(id: string) {
+    const text = facts ? facts.lastMessage || 'You did not write in this chat.' : factsProblem || 'Reading…'
+    return (
+      <Box flexDirection="column" gap={1}>
+        <Box flexDirection="row"><Button key="own-message" plain label={showsOwnMessage ? '▾ Hide your last message' : '▸ Show your last message'} onPress={() => { showsOwnMessage = !showsOwnMessage; redraw($) }} /></Box>
+        {showsOwnMessage && <Markdown key={`own-text-${id}`} text={text} />}
       </Box>
     )
   }

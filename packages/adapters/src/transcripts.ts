@@ -2,23 +2,27 @@ import { existsSync } from 'node:fs'
 import { open, readdir, stat, type FileHandle } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { inGroups } from '@acc/core'
+import { inGroups, isSettingCommand, ownWords } from '@acc/core'
 
 /** Reads the chat files that Claude Code keeps in ~/.claude/projects. It never writes there. */
 
-type Line = {
+export type Line = {
   type: string; uuid?: string; parentUuid?: string | null; logicalParentUuid?: string; isSidechain?: boolean; isMeta?: boolean; timestamp?: string; message?: unknown
   cwd?: string; gitBranch?: string; customTitle?: string; aiTitle?: string; lastPrompt?: string; relocatedCwd?: string; isCompactSummary?: boolean; sourceToolAssistantUUID?: string
   entrypoint?: string
-  attachment?: { type?: string; prompt?: unknown; source_uuid?: string }
+  origin?: { kind?: string }
+  attachment?: { type?: string; prompt?: unknown; source_uuid?: string; origin?: { kind?: string } }
 }
 export type Message = { type: string; uuid: string; timestamp?: string; message: unknown }
-export type SavedChat = { id: string; title: string; firstPrompt: string; cwd: string; branch: string; startedAt: number; updatedAt: number; changedAt: number; isScript: boolean }
+/** `before`: the older file of the same chat, when this one starts with a summary of it. */
+export type SavedChat = { id: string; before: string; title: string; firstPrompt: string; cwd: string; branch: string; startedAt: number; updatedAt: number; changedAt: number; isScript: boolean }
 
 const chatFile = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/
 const edgeSize = 128 * 1024
 const pieceSize = 4 * 1024 * 1024
 const filesAtOnce = 16
+/** A first message with pictures can be big. */
+const maxStartSize = 24 * 1024 * 1024
 
 const projectsFolder = () => join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects')
 
@@ -49,13 +53,32 @@ async function chatFiles(): Promise<ChatFile[]> {
   return lastFiles
 }
 
-const textOf = (message: unknown): string => {
+/** The files of one chat. It can have two, for example after it moved to another folder. */
+export async function pathsOf(id: string): Promise<string[]> {
+  const isListed = lastFiles.some(file => file.id === id && existsSync(file.path))
+  return (isListed ? lastFiles : await chatFiles()).filter(file => file.id === id && existsSync(file.path)).map(file => file.path)
+}
+
+export const blockTexts = (message: unknown): string => {
   const content = (message as { content?: unknown } | undefined)?.content
   if (typeof content === 'string') return content
   return Array.isArray(content) ? content.filter(block => block.type === 'text').map(block => block.text).join('\n') : ''
 }
 /** Notes that Claude Code writes as user messages start with a tag, for example <local-command-caveat>. */
-const isTyped = (text: string) => text.trim() !== '' && !/^\s*(<[a-z][\w-]*>|\[Request interrupted)/.test(text)
+const isNote = (text: string) => /^\s*(<[a-z][\w-]*>|<(cross-session|teammate)-message\s|\[Request interrupted)/.test(text)
+const partOf = (text: string, name: string) => new RegExp(`<command-${name}>([\\s\\S]*?)</command-${name}>`).exec(text)?.[1]?.trim() ?? ''
+/** A command such as "/review the login page" is saved in parts. */
+const commandText = (text: string) => `${partOf(text, 'name')} ${partOf(text, 'args')}`.trim()
+const fromOthers = ['task-notification', 'peer', 'coordinator', 'observer', 'observer-activity', 'channel']
+
+/** The words that the user typed in this line. Empty for notes of Claude Code and for messages of other chats. */
+export function typedText(line: Line): string {
+  const isQueued = line.attachment?.type === 'queued_command'
+  if ((line.type !== 'user' && !isQueued) || line.isMeta || line.isCompactSummary || line.isSidechain || fromOthers.includes((line.attachment ?? line).origin?.kind ?? '')) return ''
+  const text = isQueued ? blockTexts({ content: line.attachment!.prompt }) : blockTexts(line.message)
+  const own = commandText(text) || ownWords(text)
+  return isNote(own) || isSettingCommand(own) ? '' : own
+}
 
 /** Claude also writes its own notes into old chats, for example when it opens them again. So the time of the file is not the time of the chat. */
 function lastMessageAt(lines: Line[]): number | null {
@@ -72,15 +95,34 @@ async function readChat(id: string, path: string, size: number, changedAt: numbe
     const lines = [...head, ...tail]
     const first = lines.find(line => line.timestamp)
     if (!first || head.find(line => line.uuid)?.isSidechain || !lines.some(line => line.type === 'user')) return null
-    const prompt = lines.find(line => line.type === 'user' && !line.isMeta && !line.isCompactSummary && isTyped(textOf(line.message)))
-    const firstPrompt = textOf(prompt?.message).trim()
+    const { firstPrompt, before } = await readStart(file, id, path, size)
     const title = lines.findLast(line => line.customTitle)?.customTitle ?? lines.findLast(line => line.aiTitle)?.aiTitle ?? lines.findLast(line => line.lastPrompt)?.lastPrompt ?? firstPrompt
     return {
-      id, title, firstPrompt, updatedAt: lastMessageAt(size > edgeSize ? tail : head) ?? changedAt, changedAt, isScript: lines.findLast(line => line.entrypoint)?.entrypoint?.startsWith('sdk') ?? false,
+      id, title, firstPrompt, before, updatedAt: lastMessageAt(size > edgeSize ? tail : head) ?? changedAt, changedAt, isScript: lines.findLast(line => line.entrypoint)?.entrypoint?.startsWith('sdk') ?? false,
       cwd: lines.findLast(line => line.relocatedCwd)?.relocatedCwd ?? lines.find(line => line.cwd)?.cwd ?? '', branch: lines.findLast(line => line.gitBranch)?.gitBranch ?? '', startedAt: Date.parse(first.timestamp!),
     }
   } finally {
     await file.close()
+  }
+}
+
+const starts = new Map<string, { firstPrompt: string; before: string }>()
+
+/** The first words of the user. The start of a file never changes, so it is read one time. */
+async function readStart(file: FileHandle, id: string, path: string, size: number): Promise<{ firstPrompt: string; before: string }> {
+  const saved = starts.get(path)
+  if (saved) return saved
+  for (let part = edgeSize; ; part = Math.min(part * 8, maxStartSize)) {
+    const lines = parseLines((await readPart(file, 0, Math.min(size, part))).toString())
+    const summary = lines.find(line => line.isCompactSummary)
+    const typed = lines.find(line => typedText(line))
+    const isAfterSummary = summary && (!typed || lines.indexOf(summary) < lines.indexOf(typed))
+    if (!typed && !isAfterSummary && part < size && part < maxStartSize) continue
+    // The summary ends with the path of the file that it is about.
+    const older = isAfterSummary ? [...blockTexts(summary.message).matchAll(/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl/g)].at(-1)?.[1] : undefined
+    const start = { firstPrompt: isAfterSummary || !typed ? '' : typedText(typed), before: older && older !== id ? older : '' }
+    if (start.firstPrompt || start.before || part === maxStartSize) starts.set(path, start)
+    return start
   }
 }
 
@@ -115,8 +157,7 @@ function newestOfEach(chats: SavedChat[]): SavedChat[] {
 
 /** The newest messages of a chat, oldest first. The file is read from its end, because it can be very big. */
 export async function readMessages(id: string, limit: number): Promise<Message[]> {
-  const isListed = lastFiles.some(file => file.id === id && existsSync(file.path))
-  const paths = (isListed ? lastFiles : await chatFiles()).filter(file => file.id === id && existsSync(file.path)).map(file => file.path)
+  const paths = await pathsOf(id)
   const sizes = await Promise.all(paths.map(async path => ({ path, info: await stat(path) })))
   const newest = sizes.sort((a, b) => b.info.mtimeMs - a.info.mtimeMs)[0]
   if (!newest) return []

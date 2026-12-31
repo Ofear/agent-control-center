@@ -28,7 +28,7 @@ export function SettingsPanel({ app, onClose }: { app: AppState; onClose: () => 
           <label className="field">Quiet from<input type="time" defaultValue={settings.quietFrom} onBlur={event => save({ quietFrom: event.target.value })} /> to <input type="time" defaultValue={settings.quietTo} onBlur={event => save({ quietTo: event.target.value })} aria-label="Quiet to" /></label>
           <NumberField label="Make a card after this many quiet minutes" value={settings.stuckMinutes} onSave={stuckMinutes => save({ stuckMinutes })} />
         </Section>
-        <Section title="GitHub"><label className="field">Look for pull requests with the "gh" program<input type="checkbox" checked={settings.githubLinks} onChange={event => save({ githubLinks: event.target.checked })} /></label></Section>
+        <Section title="GitHub"><label className="field">Look every 3 minutes for the pull request of each running branch<input type="checkbox" checked={settings.githubLinks} onChange={event => save({ githubLinks: event.target.checked })} /></label><p className="hint">When you open a chat, its pull requests always get their state from GitHub, through the "gh" program and your login.</p></Section>
         <Section title="Briefings">
           <label className="field">Write a short briefing for each chat that waits<input type="checkbox" checked={settings.briefings} onChange={event => save({ briefings: event.target.checked })} /></label>
           <p className="hint">What was done, what the agent needs from you, and what each answer does. The end of the chat goes to a small Claude model with your own account. The first 8 cards get it before you look, the others when you open them.</p>

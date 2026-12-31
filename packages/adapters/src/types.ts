@@ -1,4 +1,4 @@
-import type { ActionPayload, AgentEvent, Capabilities, Health, Surface } from '@acc/core'
+import type { ActionPayload, AgentEvent, Capabilities, ChatFacts, Health, Surface } from '@acc/core'
 
 export type SessionSnapshot = {
   nativeId: string
@@ -29,10 +29,13 @@ export type Delivery = { actionId: string; nativeId: string; payload: ActionPayl
 export interface AgentAdapter {
   readonly provider: 'claude' | 'example'
   health(): Health[]
-  capabilities(session: { nativeId: string; desktopId: string | null; isBridgeLive: boolean }): Capabilities
+  /** `isRunning`: its program runs, with or without the mod. `hasMod`: new programs load the mod. */
+  capabilities(session: { nativeId: string; desktopId: string | null; isBridgeLive: boolean; isRunning?: boolean; hasMod?: boolean }): Capabilities
   discover(): Promise<SessionSnapshot[]>
   /** Events that the adapter reads by itself, for sessions that do not run the mod. */
   readEvents(nativeId: string, cwd: string, live: SessionSnapshot['live']): Promise<AgentEvent[]>
   transcript(nativeId: string, cwd: string): Promise<TranscriptLine[]>
+  /** What the chat used, and its pull requests and links. */
+  facts(nativeId: string): Promise<ChatFacts>
   open(session: { nativeId: string; desktopId: string | null }): Promise<OpenResult>
 }

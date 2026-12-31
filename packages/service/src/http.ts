@@ -2,7 +2,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
 import { z } from 'zod'
-import { parseEvent, type ProjectComponent } from '@acc/core'
+import { parseEvent, redact, type ProjectComponent } from '@acc/core'
 import type { ActionRouter } from './actions'
 import type { Auth } from './auth'
 import type { BridgeInstaller } from './bridge-install'
@@ -10,6 +10,7 @@ import type { Briefings } from './briefings'
 import type { Engine, Patch } from './engine'
 import { readDiff } from './git'
 import type { PhoneNews } from './phone-news'
+import { addStates } from './pull-requests'
 import { tabView } from './tab'
 import type { PhoneAccess, PhoneAccessState } from './tailscale'
 
@@ -24,7 +25,7 @@ const secretPath = /(^|\/)(\.env[^/]*|[^/]*\.(pem|key|p12|pfx)|id_[a-z0-9]+)$/i
 
 const syncBody = z.object({ sessionId: z.string().min(1).max(100), bootId: z.number().default(0), desktopId: z.string().max(100).optional(), cwd: z.string().max(4000), turnId: z.string().nullable(), events: z.array(z.unknown()).max(1000), results: z.array(z.object({ id: z.string(), ok: z.boolean(), error: z.string() })), received: z.array(z.string()), open: z.array(z.string()) })
 export type SyncBody = z.infer<typeof syncBody>
-const actionBody = z.object({ sessionId: z.string(), cardId: z.string().optional(), revision: z.number().optional(), optionId: z.string().optional(), text: z.string().max(50_000).optional(), answers: z.record(z.string(), z.string()).optional(), key: z.string().min(8).max(100), confirmed: z.boolean().optional() })
+const actionBody = z.object({ sessionId: z.string(), cardId: z.string().optional(), revision: z.number().optional(), optionId: z.string().optional(), text: z.string().max(50_000).optional(), answers: z.record(z.string(), z.string()).optional(), key: z.string().min(8).max(100), confirmed: z.boolean().optional(), back: z.string().max(100).optional() })
 const cardBody = z.object({ id: z.string(), do: z.enum(['present', 'snooze', 'wake', 'done', 'brief']), minutes: z.number().positive().optional() })
 const sessionBody = z.object({ id: z.string(), titleOverride: z.string().max(200).nullable().optional(), featureOverride: z.string().max(100).nullable().optional(), pinned: z.boolean().optional(), tags: z.array(z.string().max(60)).max(30).optional(), isDone: z.boolean().optional() })
 const globs = z.array(z.string().min(1).max(300)).max(200)
@@ -34,9 +35,11 @@ const componentBody = z.object({ id: z.string().optional(), projectId: z.string(
 const edgeBody = z.object({ projectId: z.string(), from: z.string(), to: z.string(), remove: z.boolean().optional() })
 const loginBody = z.object({ code: z.string().max(200), name: z.string().min(1).max(60).optional() })
 const pushBody = z.object({ target: z.object({ endpoint: z.url({ protocol: /^https$/ }).max(2000), keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }) }).nullable() })
+/** GitHub is slower than the files of the chat, so its states come with a second call. */
+const factsBody = z.object({ id: z.string(), withStates: z.boolean().optional() })
 const tabBody = z.object({ sessionId: z.string().min(1).max(100) })
 /** The tab inside Claude can do these things of the page. */
-const tabActions: Record<string, string> = { '/bridge/tab/answer': '/api/action', '/bridge/tab/card': '/api/card', '/bridge/tab/open': '/api/open' }
+const tabActions: Record<string, string> = { '/bridge/tab/answer': '/api/action', '/bridge/tab/card': '/api/card', '/bridge/tab/open': '/api/open', '/bridge/tab/facts': '/api/facts' }
 const layoutBody = z.object({ id: z.string().max(300), value: z.unknown() })
 
 export function syncBridge({ engine, router }: Pick<AppParts, 'engine' | 'router'>, input: SyncBody) {
@@ -95,6 +98,7 @@ export function createApp(parts: AppParts): Server {
   const writes: Record<string, Route> = {
     '/api/action': ({ body }) => router.submit(need(actionBody, body)),
     '/api/open': async ({ body }) => { const session = sessionOf(need(z.object({ id: z.string() }), body).id); return engine.adapter.open(session) },
+    '/api/facts': async ({ body }) => { const { id, withStates } = need(factsBody, body); const facts = await engine.adapter.facts(sessionOf(id).nativeId); return redact({ ...facts, prs: withStates && parts.mode === 'real' ? await addStates(facts.prs) : facts.prs }) },
     '/api/card': ({ body }) => { const input = need(cardBody, body); return input.do === 'brief' ? startBriefing(input.id) : changeCard(engine, input) },
     '/api/session': ({ body }) => { const { id, ...change } = need(sessionBody, body); engine.saveSession({ ...sessionOf(id), ...change }); return { ok: true } },
     '/api/scope': ({ body }) => { const input = need(scopeBody, body); const { sessionId, ...scope } = input; sessionOf(sessionId); return engine.setScope(sessionId, scope) },

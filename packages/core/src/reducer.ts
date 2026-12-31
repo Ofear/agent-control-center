@@ -51,7 +51,8 @@ export function applyEvent(before: Session, event: AgentEvent): Session {
       session.turnAt = event.occurredAt
       session.isDone = false
       session.aiSummary = null
-      session.goal ||= ownWords(event.payload.text)
+      // A later message, for example an answer from the page, is not the goal.
+      if (!before.turnAt) session.goal ||= ownWords(event.payload.text)
       session.latestPrompt = ownWords(event.payload.text) || session.latestPrompt
       if (event.source !== 'claude-transcript') session.turnChanged = 0
       setExecution(session, event, 'running')

@@ -11,6 +11,7 @@ export class FakeAdapter implements AgentAdapter {
   async discover(): Promise<SessionSnapshot[]> { return [] }
   async readEvents() { return this.events }
   async transcript() { return [] }
+  async facts() { return { startedAt: 1, turns: 0, lastMessage: '', models: [], tokens: { total: 0, written: 0, fresh: 0, reread: 0 }, cost: 0, isCostPartial: false, prs: [], links: [] } }
   async open() { return { ok: true, detail: '' } }
 }
 

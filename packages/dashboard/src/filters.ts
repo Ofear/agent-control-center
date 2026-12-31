@@ -1,5 +1,5 @@
 import type { AttentionItem, Session } from '@acc/core'
-import { isOpen, isWaitingForHuman, sortCards, type Priority } from '@acc/core'
+import { canTakeAnswer, isOpen, isWaitingForHuman, sortCards, type Priority } from '@acc/core'
 import type { SessionView } from '@acc/service/src/engine'
 import { featureOf, nameOf, stateFor } from './labels'
 
@@ -41,5 +41,6 @@ export function nextCard(line: AttentionItem[], openId: string | null, oldLine: 
 export function sameQuestions(card: AttentionItem, cards: Map<string, AttentionItem>, sessions: Map<string, SessionView>): AttentionItem[] {
   if (!card.options.length || !['decision'].includes(card.kind)) return []
   const mark = (item: AttentionItem) => JSON.stringify([item.kind, item.title, item.questions, item.options.map(option => option.instruction)])
-  return [...cards.values()].filter(other => other.id !== card.id && isOpen(other) && other.projectId === card.projectId && sessions.get(other.sessionId)?.capabilities.reply && mark(other) === mark(card))
+  const canAnswer = (item: AttentionItem) => { const session = sessions.get(item.sessionId); return session !== undefined && canTakeAnswer(session, item) }
+  return [...cards.values()].filter(other => other.id !== card.id && isOpen(other) && other.projectId === card.projectId && canAnswer(other) && mark(other) === mark(card))
 }

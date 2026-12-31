@@ -1,18 +1,22 @@
 import { expect, mock, test } from 'claude-code/testing'
+import { costText, shortNumber } from './tab'
 
 const pane = (placement = 'dock') => ({
   plugin: 'control-center', component: 'Pane', requestId: 'control-center', surface: 'desktop',
   props: { title: 'Control Center', isFocused: false, bodyColumns: 60, placement, scroll: { offset: 0, bodyRows: 40 }, view: {} },
 }) as any
 
-const card = (id: string, more = {}) => ({ id, sessionId: `s-${id}`, revision: 1, name: `Chat ${id}`, title: `Question ${id}?`, text: 'Why I ask', age: '5 min', foot: 'Shop', isDanger: false, note: '', briefing: { about: 'A page', done: ['Ready'], wants: 'Pick one' }, isBriefing: false, isOwn: false, canReply: true, canOpen: true, choices: [{ id: 'q0', label: 'Yes', text: 'Fast', isBest: true }, { id: 'q1', label: 'No', text: '', isBest: false }], ...more })
+const card = (id: string, more = {}) => ({ id, sessionId: `s-${id}`, revision: 1, name: `Chat ${id}`, goal: 'Build the shop', title: `Question ${id}?`, text: 'Why I ask', age: '5 min', foot: 'Shop', isDanger: false, note: '', briefing: { about: 'A page', done: ['Ready'], wants: 'Pick one' }, isBriefing: false, isOwn: false, canReply: true, canOpen: true, choices: [{ id: 'q0', label: 'Yes', text: 'Fast', isBest: true }, { id: 'q1', label: 'No', text: '', isBest: false }], ...more })
 const chat = (id: string, more = {}) => ({ id, name: `Chat ${id}`, note: '', place: '', age: '1 h', tone: 'calm', isOwn: false, canOpen: true, ...more })
 
-type Options = { entrypoint?: string; isOff?: boolean; closed?: string[]; hasProgram?: boolean; view?: any; reply?: (path: string, body: any) => any; hasNode?: boolean }
+const pr = (number: number, more = {}) => ({ url: `https://github.com/acme/shop/pull/${number}`, repo: 'acme/shop', number, title: 'Orders', state: 'open', note: 'checks passed', isOwn: true, ...more })
+const numbers = (more = {}) => ({ startedAt: 1, turns: 34, lastMessage: 'Use the old address', models: ['claude-opus-5-6'], tokens: { total: 278_400_000, written: 2_100_000, fresh: 1, reread: 1 }, cost: 130.9, isCostPartial: false, prs: [], links: [], ...more })
+
+type Options = { entrypoint?: string; isOff?: boolean; closed?: string[]; hasProgram?: boolean; view?: any; reply?: (path: string, body: any) => any; hasNode?: boolean; facts?: any; limits?: any[] }
 
 /** The engine and the running program, both made up. */
-function makeWorld(on: any, { entrypoint = 'claude-desktop', isOff = false, closed = [], hasProgram = true, view = { asks: [card('a'), card('b')], looks: [], recent: [chat('c')], running: 1, chats: 3 }, reply = () => ({ ok: true }), hasNode = true }: Options = {}) {
-  const seen = { opened: 0, programs: [] as string[], calls: [] as { path: string; body: any }[], isOpen: true }
+function makeWorld(on: any, { entrypoint = 'claude-desktop', isOff = false, closed = [], hasProgram = true, view = { asks: [card('a'), card('b')], looks: [], recent: [chat('c')], running: 1, chats: 3 }, reply = () => ({ ok: true }), hasNode = true, facts = numbers(), limits = [] }: Options = {}) {
+  const seen = { opened: 0, programs: [] as string[], calls: [] as { path: string; body: any }[], facts: [] as string[], isOpen: true }
   const clock = mock.clock(on)
   const saved: Record<string, unknown> = { 'is-off': isOff, 'closed-chats': closed }
   on('store.get', (_: any, e: any) => ({ value: saved[e.key] }))
@@ -21,6 +25,7 @@ function makeWorld(on: any, { entrypoint = 'claude-desktop', isOff = false, clos
   on('command.register', () => ({ value: { command: 'control-center' } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 'own' }))
+  on('session.usage', () => ({ value: { rateLimits: limits } }))
   on('ui.open', () => { seen.opened += 1; return { value: { isPlaced: true } } })
   on('ui.close', () => ({ value: undefined }))
   on('fs.read', (_: any, e: any) => ({ value: String(e.path).endsWith('bridge.json') ? JSON.stringify({ url: 'http://127.0.0.1:4870', token: 't', roots: [] }) : '{}' }))
@@ -38,6 +43,10 @@ function makeWorld(on: any, { entrypoint = 'claude-desktop', isOff = false, clos
     const body = JSON.parse(e.body ?? e.init?.body ?? '{}')
     if (!seen.isOpen) throw new Error('closed')
     if (path === '/bridge/sync') return { value: { ok: true, status: 200, text: '{"policy":null,"actions":[]}' } }
+    if (path === '/bridge/tab/facts') {
+      seen.facts.push(body.id)
+      return facts ? { value: { ok: true, status: 200, text: JSON.stringify(facts) } } : { value: { ok: false, status: 404, text: '' } }
+    }
     if (path !== '/bridge/tab') seen.calls.push({ path, body })
     return { value: { ok: true, status: 200, text: JSON.stringify(path === '/bridge/tab' ? view : await reply(path, body)) } }
   })
@@ -323,8 +332,8 @@ test('the briefing comes first, and the message of the agent after a press', asy
   await start($)
   const ui = await $.ui.mount(pane())
   await clock.advance(100)
-  expect(await ui.find({ type: 'Text', text: /^A page$/ })).toBeDefined()
   await ui.press({ key: 'card-a' })
+  expect(await ui.find({ type: 'Text', text: /^A page$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^Pick one$/ })).toBeDefined()
   expect(await ui.find({ type: 'Markdown', key: 'text-a' })).toBeUndefined()
   await ui.press({ key: 'message' })
@@ -343,4 +352,66 @@ test('a card without a briefing asks for one, and shows the message until it is 
   expect(await ui.find({ type: 'Text', text: /Writing a short briefing/ })).toBeDefined()
   expect(await ui.find({ type: 'Markdown', key: 'text-a' })).toBeDefined()
   await ui.unmount()
+})
+
+test('an open card shows the goal, the numbers, the pull requests and the links', async ($, on) => {
+  const links = [{ url: 'https://acme.atlassian.net/browse/SHOP-1', kind: 'Issue', label: 'SHOP-1' }]
+  const { seen, clock } = makeWorld(on, { facts: numbers({ prs: [pr(1), pr(2, { state: 'merged', note: '', isOwn: false })], links }), limits: [{ kind: 'five_hour', percentUsed: 23.6 }, { kind: 'seven_day', percentUsed: 41 }, { kind: 'other', percentUsed: 5 }] })
+  await start($)
+  const ui = await $.ui.mount(pane())
+  await clock.advance(100)
+  expect(await ui.find({ type: 'Text', text: 'Your plan: 24% of 5 hours, 41% of the week used' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Goal: Build the shop' })).toBeDefined()
+  await ui.press({ key: 'card-a' })
+  await clock.advance(100)
+  expect(seen.facts).toEqual(['s-a', 's-a'])
+  expect(await ui.find({ type: 'Text', text: 'Goal: Build the shop' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '34 turns · 278M tokens (2.1M written) · about $131 at API prices, inside your plan · opus-5-6' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '2 pull requests' })).toBeDefined()
+  expect(await ui.find({ type: 'Link', text: /shop #1/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'only mentioned' })).toBeDefined()
+  expect(await ui.find({ type: 'Link', text: /SHOP-1/ })).toBeDefined()
+})
+
+test('many pull requests are behind a button', async ($, on) => {
+  const { clock } = makeWorld(on, { facts: numbers({ prs: Array.from({ length: 12 }, (_, index) => pr(index + 1)) }) })
+  await start($)
+  const ui = await $.ui.mount(pane())
+  await clock.advance(100)
+  await ui.press({ key: 'card-a' })
+  await clock.advance(100)
+  expect(await ui.find({ type: 'Link', text: /shop #9/ })).toBeUndefined()
+  await ui.press({ key: 'links' })
+  expect(await ui.find({ type: 'Link', text: /shop #12/ })).toBeDefined()
+})
+
+test('without the numbers, the card still works', async ($, on) => {
+  const { seen, clock } = makeWorld(on, { facts: null })
+  await start($)
+  const ui = await $.ui.mount(pane())
+  await clock.advance(100)
+  await ui.press({ key: 'card-a' })
+  await clock.advance(100)
+  expect(await ui.find({ type: 'Text', text: 'The numbers of this chat could not be read.' })).toBeDefined()
+  await ui.press({ key: 'a:q0' })
+  expect(seen.calls.at(-1)).toMatchObject({ path: '/bridge/tab/answer', body: { optionId: 'q0', back: 'own' } })
+})
+
+test('the last message of the user is above the one of the agent', async ($, on) => {
+  const { clock } = makeWorld(on)
+  await start($)
+  const ui = await $.ui.mount(pane())
+  await clock.advance(100)
+  await ui.press({ key: 'card-a' })
+  await clock.advance(100)
+  expect(await ui.find({ type: 'Markdown', text: 'Use the old address' })).toBeUndefined()
+  await ui.press({ key: 'own-message' })
+  expect(await ui.find({ type: 'Markdown', text: 'Use the old address' })).toBeDefined()
+  await ui.press({ key: 'own-message' })
+  expect(await ui.find({ type: 'Markdown', text: 'Use the old address' })).toBeUndefined()
+})
+
+test('short numbers and the cost read well', () => {
+  expect([12, 950, 4200, 999_400, 999_700, 278_400_000, 999_600_000].map(shortNumber)).toEqual(['12', '950', '4.2K', '999K', '1M', '278M', '1B'])
+  expect([{ cost: 0, isCostPartial: true }, { cost: 0.001, isCostPartial: false }, { cost: 4.5, isCostPartial: false }, { cost: 130.9, isCostPartial: true }].map(costText)).toEqual(['cost not known', 'less than $0.01 at API prices', 'about $4.50 at API prices', 'more than $131 at API prices'])
 })

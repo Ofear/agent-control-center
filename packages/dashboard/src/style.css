@@ -108,7 +108,7 @@ summary { cursor: pointer; }
 .sheet h3 { font-size: 14px; font-weight: 700; }
 .briefing { display: grid; gap: 14px; } .briefing h3 { margin-bottom: 3px; } .briefing .wants { background: var(--wait-bg); border: 1.5px solid var(--note); border-radius: 12px; padding: 12px 15px; }
 .note-about { font-size: 14px; line-height: 1.4; color: var(--note-ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .note.danger .note-about { color: #ffe3de; } .note.quiet .note-about { color: var(--ink-2); }
-.said, .asked { display: grid; gap: 5px; min-width: 0; } .asked .long { color: var(--ink-2); }
+.said { display: grid; gap: 5px; min-width: 0; }
 .md { display: grid; gap: .7em; overflow-wrap: anywhere; } .md > * { min-width: 0; } .md p, .md blockquote { white-space: pre-wrap; } .md h4 { font-size: 15.5px; }
 .md ul { display: grid; gap: .3em; } .md li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .55em; } .md code { background: var(--soft); border-radius: 4px; padding: 1px 4px; } .md pre { background: var(--soft); border-radius: 8px; padding: 10px 12px; margin: 0; overflow: auto; }
 .md-table { overflow-x: auto; } .md table { border-collapse: collapse; font-size: 14px; } .md :is(th, td) { text-align: left; border-bottom: 1px solid var(--line); padding: 5px 14px 5px 0; vertical-align: top; }
@@ -129,7 +129,7 @@ blockquote { background: var(--soft); color: var(--ink); border-radius: 8px; pad
 .ask-row { display: grid; gap: 7px; width: 100%; padding: 12px 14px; border-radius: 12px; background: var(--soft); } .ask-row:hover { outline: 2px solid var(--line-2); }
 .part { display: grid; gap: 7px; border-top: 1px solid var(--line); padding-top: 14px; }
 .part h3 { display: flex; align-items: baseline; gap: 8px; } .part h3 small { margin-left: auto; font-weight: 400; }
-.part > ul:not(.facts-list, .files, .folders, .phones) { padding-left: 1.2em; list-style: disc; }
+.part > ul:not(.facts-list, .files, .folders, .phones, .prs) { padding-left: 1.2em; list-style: disc; }
 .facts-list, .files { display: grid; gap: 5px; overflow-wrap: anywhere; } .facts-list span { font-weight: 600; } .facts-list time { color: var(--ink-2); font-size: 13px; }
 .chip { display: inline-block; border-radius: 7px; padding: 2px 9px; margin: 0 5px 5px 0; font-size: 13.5px; border: 1.5px solid var(--line-2); } .chip.planned { border-style: dashed; } .chip.actual { border-color: var(--ink); } .chip.downstream { border-style: dotted; color: var(--ink-2); } .chip.out { border-color: var(--alert); color: var(--alert); background: var(--alert-bg); font-weight: 600; }
 .impact-line { display: grid; grid-template-columns: 90px 1fr; gap: 6px; } .impact-line > span { color: var(--ink-2); }
@@ -235,3 +235,9 @@ blockquote { background: var(--soft); color: var(--ink); border-radius: 8px; pad
   .toast { bottom: calc(72px + env(safe-area-inset-bottom)); width: max-content; max-width: calc(100vw - 32px); }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.goal { margin: 0; font-weight: 600; } .goal b { color: var(--ink-2); font-weight: 600; }
+.numbers { display: flex; flex-wrap: wrap; gap: 10px 26px; margin: 0; } .numbers dt { color: var(--ink-2); font-size: .86rem; } .numbers dd { margin: 0; font-size: 1.12rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.prs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; } .prs li { display: flex; align-items: baseline; gap: 10px; min-width: 0; } .prs a { flex-shrink: 0; } .prs li > span:not(.pr) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; } .prs small { color: var(--ink-2); flex-shrink: 0; margin-inline-start: auto; }
+.pr { flex: 0 0 74px; color: var(--ink-2); font-weight: 600; } .pr.open { color: var(--run); } .pr.merged { color: var(--review); } .pr.closed { color: var(--alert); }
+@media (max-width: 520px) { .prs li { flex-wrap: wrap; column-gap: 10px; row-gap: 0; } .prs li > span:not(.pr) { flex: 1 1 0; } .prs small { flex-basis: 100%; padding-inline-start: 84px; } .prs small:empty { display: none; } }

@@ -1,8 +1,8 @@
-import { type Briefing, formatAge, isAsk, isWaitingForHuman, kindNames, oneLine, shorten, sortCards, type AttentionItem, type DecisionOption, type Session } from '@acc/core'
+import { type Briefing, canTakeAnswer, formatAge, goalLine, isAsk, isWaitingForHuman, kindNames, oneLine, shorten, sortCards, type AttentionItem, type DecisionOption, type Session } from '@acc/core'
 import type { Engine } from './engine'
 
 export type TabChoice = { id: string; label: string; text: string; isBest: boolean }
-export type TabCard = { id: string; sessionId: string; revision: number; name: string; title: string; text: string; age: string; foot: string; isDanger: boolean; note: string; briefing: Briefing | null; isBriefing: boolean; isOwn: boolean; canReply: boolean; canOpen: boolean; choices: TabChoice[] }
+export type TabCard = { id: string; sessionId: string; revision: number; name: string; goal: string; title: string; text: string; age: string; foot: string; isDanger: boolean; note: string; briefing: Briefing | null; isBriefing: boolean; isOwn: boolean; canReply: boolean; canOpen: boolean; choices: TabChoice[] }
 export type TabChat = { id: string; name: string; note: string; place: string; age: string; tone: 'run' | 'ask' | 'review' | 'calm'; isOwn: boolean; canOpen: boolean }
 export type TabView = { asks: TabCard[]; looks: TabCard[]; recent: TabChat[]; running: number; chats: number; isReading: boolean }
 
@@ -53,16 +53,17 @@ function cardOf(card: AttentionItem, engine: Engine, ownId: string, now: number)
   const isPermission = card.kind === 'permission'
   /** Several questions at once, or more than one choice: only the page has a form for them. */
   const needsForm = card.requestId !== null && card.questions.length > 0 && !card.options.some(option => option.source === 'agent')
-  const canReply = session.capabilities.reply && engine.isBridgeLive(session, now) && !isPermission && !needsForm
+  const isAwake = engine.isBridgeLive(session, now)
+  const canReply = canTakeAnswer(session, card) && (isAwake || !session.capabilities.reply) && !isPermission && !needsForm
   const question = card.questions.length === 1 && card.questions[0]!.question !== card.title ? card.questions[0]!.question : ''
   const isProblem = ['failed', 'uncertain'].includes(card.state)
   return {
-    id: card.id, sessionId: card.sessionId, revision: card.revision, name: nameOf(session), title: isAsk(card) ? card.title : titleOfResult(card),
+    id: card.id, sessionId: card.sessionId, revision: card.revision, name: nameOf(session), goal: (engine.settings.briefings && card.briefing?.goal) || goalLine(session.goal), title: isAsk(card) ? card.title : titleOfResult(card),
     text: shorten([question, card.body].filter(Boolean).join('\n\n').replace(/[\s-]+$/, ''), maxText),
     age: formatAge(now - card.createdAt),
     foot: [card.kind === 'decision' && !card.scopeNote ? '' : kindNames[card.scopeNote ? 'scope_violation' : card.kind], placeOf(session, engine)].filter(Boolean).join(' · '),
     isDanger: card.scopeNote !== '' || ['security', 'scope_violation'].includes(card.kind),
-    note: [card.scopeNote, isProblem ? card.stateNote : '', whereToAnswer(card, needsForm, canReply)].filter(Boolean).join(' '),
+    note: [card.scopeNote, isProblem ? card.stateNote : '', whereToAnswer(card, needsForm, canReply, isAwake)].filter(Boolean).join(' '),
     briefing: engine.settings.briefings ? card.briefing : null, isBriefing: engine.settings.briefings && ['none', 'making'].includes(card.briefingState) && ( ['decision', 'permission', 'stuck'].includes(card.kind)),
     isOwn: session.id === ownId, canReply, canOpen: session.capabilities.open,
     choices: canReply ? card.options.map(option => ({ id: option.id, label: option.label, text: textOf(option), isBest: option.recommended && !(card.scopeNote && option.source === 'agent') })) : [],
@@ -75,10 +76,11 @@ function textOf({ rationale, tradeoff, source, instruction, label }: DecisionOpt
   return source === 'ai' && instruction !== label ? `${text} It sends: "${instruction}"` : text
 }
 
-function whereToAnswer(card: AttentionItem, needsForm: boolean, canReply: boolean): string {
+function whereToAnswer(card: AttentionItem, needsForm: boolean, canReply: boolean, isAwake: boolean): string {
   if (card.kind === 'permission') return 'Only the chat itself can take this OK.'
   if (needsForm) return 'Answer this in the chat, or on the big page.'
   if (!canReply) return isAsk(card) ? 'Answer this in the chat.' : ''
+  if (!isAwake) return 'It sleeps now. Your answer opens it for some seconds, and then you are back here.'
   const isPlan = card.requestId !== null && !card.questions.length
   return isPlan ? 'Approve the plan in the chat. From here you can send changes.' : ''
 }

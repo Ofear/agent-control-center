@@ -12,7 +12,7 @@ function answer(messages: Message[], tools: unknown[] | undefined, raw: string):
   const text = newText(messages)
   if (tools?.some(tool => (tool as { name: string }).name === 'StructuredOutput')) {
     if (text.includes('TOOL_RESULT')) return [{ type: 'text', text: 'done' }]
-    const input = JSON.stringify(tools).includes('"wants"') ? { about: 'A test chat', done: ['It started'], wants: 'Pick a colour', answers: [] } : { now: 'The work is ready', next: 'Write tests', question: '' }
+    const input = JSON.stringify(tools).includes('"wants"') ? { goal: 'Paint the door', about: 'A test chat', done: ['It started'], wants: 'Pick a colour', answers: [] } : { now: 'The work is ready', next: 'Write tests', question: '' }
     return [{ type: 'tool_use', name: 'StructuredOutput', input }]
   }
   if (!tools?.length) return [{ type: 'text', text: 'ok' }]

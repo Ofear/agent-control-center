@@ -51,7 +51,7 @@ export class Service {
 }
 
 /** A real Claude Code session that a program hosts, the same way Claude Desktop does it. */
-export function startClaude(folders: Folders, modelUrl: string, cwd = folders.repo, permissionMode: 'default' | 'plan' | 'bypassPermissions' | 'acceptEdits' = 'default', installedPluginEnv?: Record<string, string>) {
+export function startClaude(folders: Folders, modelUrl: string, cwd = folders.repo, permissionMode: 'default' | 'plan' | 'bypassPermissions' | 'acceptEdits' = 'default', installedPluginEnv?: Record<string, string>, { desktopId = 'local_00000000-0000-4000-8000-000000000001', resume }: { desktopId?: string; resume?: string } = {}) {
   const waiting: ((message: SDKUserMessage | null) => void)[] = []
   const ready: SDKUserMessage[] = []
   let isClosed = false
@@ -67,8 +67,8 @@ export function startClaude(folders: Folders, modelUrl: string, cwd = folders.re
   const run = query({
     prompt: input(),
     options: {
-      cwd, pathToClaudeCodeExecutable: findClaude(), plugins: installedPluginEnv ? [] : [{ type: 'local', path: join(root, 'dist/claude-plugin/control-center') }], settingSources: installedPluginEnv ? ['user'] : [], permissionMode, allowDangerouslySkipPermissions: permissionMode === 'bypassPermissions', model: 'haiku',
-      env: { HOME: folders.base, PATH: process.env.PATH, CLAUDE_CONFIG_DIR: folders.claude, ACC_HOME: folders.data, ANTHROPIC_BASE_URL: modelUrl, ANTHROPIC_AUTH_TOKEN: 'test-only', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_HOST_SESSION_ID: 'local_00000000-0000-4000-8000-000000000001', ...installedPluginEnv },
+      cwd, resume, pathToClaudeCodeExecutable: findClaude(), plugins: installedPluginEnv ? [] : [{ type: 'local', path: join(root, 'dist/claude-plugin/control-center') }], settingSources: installedPluginEnv ? ['user'] : [], permissionMode, allowDangerouslySkipPermissions: permissionMode === 'bypassPermissions', model: 'haiku',
+      env: { HOME: folders.base, PATH: process.env.PATH, CLAUDE_CONFIG_DIR: folders.claude, ACC_HOME: folders.data, ANTHROPIC_BASE_URL: modelUrl, ANTHROPIC_AUTH_TOKEN: 'test-only', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_HOST_SESSION_ID: desktopId, ...installedPluginEnv },
       canUseTool: (tool, toolInput, { signal }) => { asked.push({ tool, input: toolInput }); return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('closed')))) },
     },
   })

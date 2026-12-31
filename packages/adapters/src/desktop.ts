@@ -4,10 +4,11 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { readPullRequestUrl, type ChatPullRequest } from '@acc/core'
 
 /** One session in the sidebar of Claude Desktop. */
-export type DesktopSession = { desktopId: string; title: string; cwd: string; startedAt: number; isListed: boolean; isPinned: boolean; at: number; needs: { action: string; detail: string } | null; taskRun?: 'newest' | 'older' }
-type Row = DesktopSession & { ids: string[]; oldIds: string[]; taskId: string; isTaskRun: boolean }
+export type DesktopSession = { desktopId: string; title: string; cwd: string; startedAt: number; isListed: boolean; isPinned: boolean; at: number; needs: { action: string; detail: string } | null; taskRun?: 'newest' | 'older'; oldIds: string[]; isCurrent: boolean; isCopy: boolean; prs: ChatPullRequest[] }
+type Row = DesktopSession & { ids: string[]; taskId: string; isTaskRun: boolean }
 
 const fileName = /^local_[0-9a-f-]{36}\.json$/
 
@@ -97,7 +98,7 @@ export class DesktopList {
 
     const rows = withoutOldRuns([...this.rows.values()].flatMap(({ row }) => row ?? []).sort((a, b) => a.at - b.at))
     const found = new Map<string, DesktopSession>()
-    for (const row of rows) for (const id of row.oldIds) found.set(id, { ...row, isListed: false, isPinned: false, needs: null })
+    for (const row of rows) for (const id of row.oldIds) found.set(id, { ...row, isCurrent: false, isListed: false, isPinned: false, needs: null })
     for (const row of rows) for (const id of row.ids) found.set(id, row)
     return found
   }
@@ -161,10 +162,20 @@ function needsOf(data: any): DesktopSession['needs'] {
   return { action: note.needs_action.trim(), detail: typeof note.status_detail === 'string' ? note.status_detail : '' }
 }
 
+/** Claude Desktop knows the pull requests of a chat, and their last state. */
+function pullRequestsOf(data: any): ChatPullRequest[] {
+  const list: any[] = Array.isArray(data.prs) ? data.prs : []
+  return list.flatMap(item => {
+    const pr = typeof item?.url === 'string' ? readPullRequestUrl(item.url) : null
+    const state = { OPEN: 'open', MERGED: 'merged', CLOSED: 'closed' }[String(item?.state)] as ChatPullRequest['state'] | undefined
+    return pr ? [{ ...pr, title: '', state: state ?? 'unknown', note: '', isOwn: true }] : []
+  })
+}
+
 function rowOf(data: any): Row | null {
   if (typeof data?.sessionId !== 'string' || typeof data.cliSessionId !== 'string') return null
   return {
     desktopId: data.sessionId, title: typeof data.title === 'string' ? data.title : '', cwd: typeof data.cwd === 'string' ? data.cwd : '', startedAt: Number(data.createdAt) || 0, isListed: data.isArchived !== true, isPinned: data.isStarred === true,
-    at: Number(data.lastActivityAt) || 0, needs: needsOf(data), ids: [data.cliSessionId], taskId: typeof data.scheduledTaskId === 'string' ? data.scheduledTaskId : '', isTaskRun: isRunOfTask(data), oldIds: Array.isArray(data.priorCliSessionIds) ? data.priorCliSessionIds.filter((id: unknown) => typeof id === 'string' && id !== data.cliSessionId) : [],
+    at: Number(data.lastActivityAt) || 0, needs: needsOf(data), isCurrent: true, isCopy: typeof data.forkedFromSessionId === 'string', prs: pullRequestsOf(data), ids: [data.cliSessionId], taskId: typeof data.scheduledTaskId === 'string' ? data.scheduledTaskId : '', isTaskRun: isRunOfTask(data), oldIds: Array.isArray(data.priorCliSessionIds) ? data.priorCliSessionIds.filter((id: unknown) => typeof id === 'string' && id !== data.cliSessionId) : [],
   }
 }

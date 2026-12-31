@@ -31,6 +31,7 @@ The real Desktop tests ran before the review fixes. After the fixes, the newest 
 | Old sessions and transcripts | the chat files in `~/.claude/projects`. Read only (`transcripts.ts`) | the place is documented (code.claude.com/docs/en/agent-sdk/sessions), the fields inside are **not** |
 | Events, answers, messages, blocks | A mod (plugin with a hooks module): `tool.call`, `tool.check`, `turn.start`, `turn.complete`, `session.state`, `$.prompt.submit` | yes: code.claude.com/docs/en/plugins/mods/reference |
 | Open a Desktop session | The link `claude://claude.ai/epitaxy/<id>` that the Desktop app gives for its sessions | **no**. The app makes it, but the public docs do not name it |
+| Start the program of a sleeping chat | The same link. Claude Desktop starts the program after the chat is on the screen for about 3 seconds | **no**. Read in the Desktop app (31 December 2026) |
 | Open any other session | `claude --desktop --resume <id>` | yes: code.claude.com/docs/en/desktop |
 | Desktop id of a session | `CLAUDE_CODE_HOST_SESSION_ID` in the session, or the Desktop file of the session | **no** |
 | Names, pins and archive state of the sidebar | the files in `claude-code-sessions` in the data folder of Claude Desktop. Read only. Checked on Linux with real files, and with made-up files in the Windows folders. The Mac folder is not tested | **no** |
@@ -38,7 +39,7 @@ The real Desktop tests ran before the review fixes. After the fixes, the newest 
 | Install the mod | `extraKnownMarketplaces` and `enabledPlugins` in the Claude settings | yes |
 | Install from GitHub, start and stop the page from a chat | plugin with the program inside, `/control-center`, `$.process.run` | yes, with the real Claude Code program and a local copy of the repository (`tests/engine/plugin.test.ts`) |
 
-If the link or the id changes, only "Open in Claude" stops working. If the files change, the page shows the chats of the last 7 days with the names from Claude Code, and Settings says so.
+If the link or the id changes, "Open in Claude" and answers to chats that sleep stop working. If the files change, the page shows the chats of the last 7 days with the names from Claude Code, and Settings says so.
 
 ## Can the page live inside Claude Desktop?
 

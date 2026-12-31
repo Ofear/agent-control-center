@@ -1,4 +1,6 @@
 export * from './types'
 export * from './claude'
 export * from './desktop'
+export * from './facts'
+export * from './prices'
 export * from './example'

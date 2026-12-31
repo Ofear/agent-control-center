@@ -78,7 +78,8 @@ export function parseEvent(input: unknown): AgentEvent | null {
   return payload.success ? ({ ...base.data, payload: payload.data } as AgentEvent) : null
 }
 
-export type Capabilities = { read: boolean; live: boolean; open: boolean; reply: boolean; guard: boolean; why: string }
+/** `wake`: the chat sleeps, and opening it in Claude Desktop starts its program again. Then it can take a message. */
+export type Capabilities = { read: boolean; live: boolean; open: boolean; reply: boolean; wake?: boolean; guard: boolean; why: string }
 
 export type Session = {
   id: string
@@ -128,6 +129,26 @@ export type Session = {
 
 export type PullRequest = { number: number; url: string; state: string; ready: boolean; note: string }
 
+/** A pull request that belongs to a chat, or that the chat only talks about. */
+export type ChatPullRequest = { url: string; repo: string; number: number; title: string; state: 'open' | 'draft' | 'merged' | 'closed' | 'unknown'; note: string; isOwn: boolean }
+export type ChatLink = { url: string; kind: string; label: string }
+/** Numbers and links of one chat, from its own files. */
+export type ChatFacts = {
+  startedAt: number
+  turns: number
+  /** The newest words that the user typed. */
+  lastMessage: string
+  models: string[]
+  /** `reread` is text that the model already had. It costs the least, and it is most of the total. */
+  tokens: { total: number; written: number; fresh: number; reread: number }
+  /** In US dollars, with the prices of the Claude API. In a plan with a fixed price, nobody pays this. */
+  cost: number
+  /** Some answers came from a model without a known price, so the cost is higher than this. */
+  isCostPartial: boolean
+  prs: ChatPullRequest[]
+  links: ChatLink[]
+}
+
 export type AiSummary = { now: string; next: string; question: string; at: number }
 
 export type RiskTier = 'low' | 'high'
@@ -146,7 +167,7 @@ export type DecisionOption = {
 }
 
 /** A short text by AI for a waiting card. The user can answer without reading the chat. */
-export const Briefing = z.object({ about: z.string().max(1000), done: z.array(z.string().max(1000)).max(8), wants: z.string().max(1500), answers: z.array(z.object({ label: z.string().min(1).max(80), reply: z.string().max(2000), effect: z.string().max(600) })).max(6) })
+export const Briefing = z.object({ goal: z.string().max(400).default(''), about: z.string().max(1000), done: z.array(z.string().max(1000)).max(8), wants: z.string().max(1500), answers: z.array(z.object({ label: z.string().min(1).max(80), reply: z.string().max(2000), effect: z.string().max(600) })).max(6) })
 export type Briefing = z.infer<typeof Briefing>
 
 export type AttentionItem = {

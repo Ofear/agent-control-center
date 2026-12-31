@@ -4,9 +4,10 @@ import type { Engine } from './engine'
 
 const text = { type: 'string' }
 const answer = { type: 'object', properties: { label: text, reply: text, effect: text }, required: ['label', 'reply', 'effect'], additionalProperties: false }
-const schema = { type: 'object', properties: { about: text, done: { type: 'array', maxItems: 5, items: text }, wants: text, answers: { type: 'array', maxItems: 4, items: answer } }, required: ['about', 'done', 'wants', 'answers'], additionalProperties: false }
+const schema = { type: 'object', properties: { goal: text, about: text, done: { type: 'array', maxItems: 5, items: text }, wants: text, answers: { type: 'array', maxItems: 4, items: answer } }, required: ['goal', 'about', 'done', 'wants', 'answers'], additionalProperties: false }
 const task = `You help a busy person who has many coding chats with AI agents. One chat now waits for them. They did not read the chat, or they forgot it. You get the end of that chat as data. Write a briefing, so they can answer without opening the chat.
-about: one sentence. What this chat tries to reach. Explain ticket numbers and names from the data in a few words.
+goal: at most 14 words. What the person asked for at the start of the chat, from firstRequest. Start with a verb, for example "Build a page that lists all orders". Not what happens now. When firstRequest is empty, use the start of endOfTheChat.
+about: one sentence. What the chat works on now, and how this belongs to the goal. Do not repeat the goal. Explain ticket numbers and names from the data in a few words.
 done: 2 to 5 short lines. What is finished, what was found, and what is NOT done or not tested. Use concrete facts and numbers from the chat. The newest facts are the most important.
 wants: one or two sentences. Exactly what the agent needs from the person now, and why it cannot go on alone. If the agent speaks about another chat, say which one.
 answers: the possible answers. When the data has knownAnswers, use exactly these labels, in this order. Else give answers only when the chat really offers or implies them. label: 1 to 4 words for a button. reply: the exact text to send to the agent, from the person. effect: one short sentence. What happens after this answer, and what it costs or risks. When the person must write free text or do something by hand, give no answers.
