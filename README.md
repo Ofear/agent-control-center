@@ -112,7 +112,8 @@ This is **not a full wall**. After you allow a shell command, it can change any 
 | Folders that are read | all; you can pick only some | Settings |
 | Notes, last active chats and older chats on Home | 9, 10 and 12, then a "Show all" button | no |
 | Waiting cards in the tab of Claude Desktop | 4 rows, then a "Show all" button | no |
-| Sessions in the list | not archived in Claude Desktop, or running now | filter "List" |
+| Sessions in the list | not archived in Claude Desktop, or running now. Runs that a script started (`claude -p`, SDK) are not in it | filter "List" |
+| Closed chats that Claude Desktop marks as waiting | found when they are at most 7 days old. Then the card stays until you answer or close it | no |
 | Map of the project | made by itself for projects with a running session, but not for your whole home folder. When the home folder is a Git repository, each folder in it is its own project | button on the map |
 | Old events and closed points are kept | 30 days | Settings |
 | "No news" card | after 20 minutes | Settings |

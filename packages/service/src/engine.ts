@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { existsSync, realpathSync } from 'node:fs'
 import {
   applyEvent, cardsFor, defaultSettings, isInside, isOpen, newCard, newSession, ownWords, redact, relativeTo, scopeCard, scopeOptions, shorten, textQuestionCard, toPosix,
-  type Action, type AgentEvent, type AttentionItem, type CardChange, type Impact, type Project, type ProjectComponent, type ProjectEdge, type Scope, type Session, type Settings,
+  type Action, type AgentEvent, type AttentionItem, type CardChange, type Impact, type Project, type ProjectComponent, type ProjectEdge, type Scope, type Session, type Settings, isTextQuestion, sessionEnded,
 } from '@acc/core'
 import { componentOf, coverageOf, findViolations, matchesGlob, pathInRoot, toPolicy, type Coverage, type ScopePolicy } from '@acc/policy'
 import { discoverComponents, discoverEdges, impactsOf, mentionedComponents } from '@acc/project-graph'
@@ -21,6 +21,8 @@ const bridgeTimeout = 15_000
 const day = 86_400_000
 const busyReadPause = 30_000
 const noScopeRevision = 0
+/** A closed chat that waited longer than this is not brought back by itself. */
+const waitingDays = 7
 const isQuietCard = (card: AttentionItem) => card.id.includes('|quiet|')
 const scopeOptionIds = ['keep', 'propose', 'expand']
 
@@ -41,19 +43,35 @@ export class Engine extends EventEmitter {
   /** Changed files that Git does not show now, for example during a stash. */
   private readonly putAway = new Map<string, Session['changedPaths']>()
   private readonly lastReads = new Map<string, number>()
+  private readonly lastLive = new Map<string, number>()
+  /** Closed chats whose last message is an answer from Claude. */
+  private readonly endedWithAnswer = new Set<string>()
   private readonly readUntil = new Map<string, string>()
 
   constructor(readonly db: Database, readonly adapter: AgentAdapter, readonly hostId: string, private readonly locate: (cwd: string) => Promise<Place> = findPlace) {
     super()
     this.setMaxListeners(0)
     this.settings = { ...defaultSettings, ...db.get<Partial<Settings>>('settings', 'main') }
-    for (const session of db.all<Session>('sessions')) this.sessions.set(session.id, { ...newSession(session), ...session })
-    for (const card of db.all<AttentionItem>('cards')) this.cards.set(card.id, { ...card, scopeNote: card.scopeNote ?? '', outsidePaths: card.outsidePaths ?? [] })
+    for (const session of db.all<Session>('sessions')) this.sessions.set(session.id, { ...newSession(session), ...session, turnAt: session.turnAt ?? (session.turnId ? session.executionAt : 0) })
+    for (const card of db.all<AttentionItem>('cards')) this.cards.set(card.id, { ...this.withoutWrongEnd(card), scopeNote: card.scopeNote ?? '', outsidePaths: card.outsidePaths ?? [] })
     for (const project of db.all<Project>('projects')) this.projects.set(project.id, { ...project, label: projectLabel(project.id) })
     this.renewProjects()
     for (const component of db.all<ProjectComponent>('components')) this.components.set(component.id, component)
     for (const row of db.all<{ projectId: string; edges: ProjectEdge[] }>('edges')) this.edges.set(row.projectId, row.edges)
     for (const scope of db.all<Scope>('scopes')) if (this.sessions.has(scope.sessionId)) this.scopes.set(scope.sessionId, { ...scope, patterns: scope.patterns ?? Object.fromEntries([...scope.included, ...scope.excluded].map(id => [id, this.components.get(id)?.patterns ?? []])) })
+  }
+
+  private isRecent(time: number) { return Date.now() - time < Math.min(waitingDays, this.settings.retentionDays) * day }
+  private isClosedButWaiting(session: Session, { live, needs, isListed, updatedAt }: SessionSnapshot) {
+    return live === null && !this.isBridgeLive(session) && Boolean(needs) && isListed !== false && this.isRecent(updatedAt)
+  }
+
+  /** Until version 0.5.0 a question was closed when its chat was closed, for example at a restart of Claude Desktop. */
+  private withoutWrongEnd(card: AttentionItem): AttentionItem {
+    const isWrong = card.state === 'obsolete' && card.stateNote === sessionEnded && isTextQuestion(card) && this.isRecent(card.updatedAt)
+    const session = this.sessions.get(card.sessionId)
+    const canGoOn = session?.turnId === card.turnId && session.isListed && session.surface !== 'sdk'
+    return isWrong && canGoOn ? { ...card, state: 'new', stateNote: '' } : card
   }
 
   /** Older versions put chats of a deleted worktree, and of a home folder in Git, in a wrong project. Chats with changed files or a scope stay, because their paths start from the old folder. */
@@ -164,7 +182,7 @@ export class Engine extends EventEmitter {
     for (const snapshot of snapshots) {
       const session = await this.ensureSession(snapshot)
       if (!session) continue
-      if (snapshot.live) live.add(session.id)
+      if (snapshot.live) { live.add(session.id); this.lastLive.set(session.id, Date.now()) }
       const next = this.mergeSnapshot(this.sessions.get(session.id)!, snapshot)
       if (!next) continue
       if (next.lastEventAt > session.lastEventAt) this.closeCards(session.id, 'resolved', 'The session sent news', isQuietCard, next.lastEventAt)
@@ -174,8 +192,15 @@ export class Engine extends EventEmitter {
     this.lastSync = Date.now()
   }
 
+  /** The adapter knows the time of the last message. While the mod runs, its events are newer than that. */
+  private lastEventOf(session: Session, snapshot: SessionSnapshot): number {
+    // The list of old chats is up to 30 seconds late, so a chat that just closed keeps its newer time.
+    const isQuiet = !snapshot.live && Date.now() - Math.max(session.bridgeSeenAt ?? 0, this.lastLive.get(session.id) ?? 0) > 60_000
+    return snapshot.updatedAt && (this.lastSync === 0 || isQuiet) ? snapshot.updatedAt : Math.max(session.lastEventAt, snapshot.updatedAt)
+  }
+
   private mergeSnapshot(session: Session, snapshot: SessionSnapshot): Session | null {
-    const next = { ...session, title: redact(snapshot.title) || session.title, goal: session.goal || redact(ownWords(snapshot.goal)), branch: (snapshot.live && this.lastStates.get(session.root)?.branch) || snapshot.branch || session.branch, lastEventAt: Math.max(session.lastEventAt, snapshot.updatedAt), isListed: snapshot.isListed ?? true }
+    const next = { ...session, title: redact(snapshot.title) || session.title, goal: session.goal || redact(ownWords(snapshot.goal)), branch: (snapshot.live && this.lastStates.get(session.root)?.branch) || snapshot.branch || session.branch, lastEventAt: this.lastEventOf(session, snapshot), isListed: snapshot.isListed ?? true }
     if (snapshot.desktopId) Object.assign(next, { desktopId: snapshot.desktopId, surface: 'desktop' })
     if (!this.isBridgeLive(session) && snapshot.live && this.adapter.provider === 'claude') {
       next.execution = snapshot.live.status === 'busy' ? 'running' : snapshot.live.status === 'waiting' ? 'blocked' : 'idle'
@@ -203,30 +228,51 @@ export class Engine extends EventEmitter {
     this.closeOldConflicts()
   }
 
-  /** Reads the transcript of live sessions that do not run the mod. Reads again only after a change. */
+  /** The mod tells everything that happens while it runs. The transcript tells what was before that. */
+  private shouldRead(session: Session, snapshot: SessionSnapshot): boolean {
+    const hasMissedTurn = snapshot.live?.status === 'idle' && snapshot.updatedAt > session.turnAt
+    if (this.isBridgeLive(session)) return hasMissedTurn
+    return snapshot.live !== null || this.isClosedButWaiting(session, snapshot) || this.hasOlderQuestion(session, snapshot)
+  }
+
+  /** The chat went on after its question, for example while this program was closed. */
+  private hasOlderQuestion(session: Session, snapshot: SessionSnapshot): boolean {
+    return [...this.cards.values()].some(card => card.sessionId === session.id && isOpen(card) && isTextQuestion(card) && card.createdAt < snapshot.updatedAt)
+  }
+
+  /**
+   * Reads the transcript of live sessions that do not run the mod. Reads again only after a change.
+   * Also read: a chat that was opened again and did nothing yet, and a closed chat that Claude Desktop marks as waiting. The mod does not tell what was before it.
+   */
   async readQuietSessions(snapshots: SessionSnapshot[]) {
     for (const snapshot of snapshots) {
       const session = this.sessions.get(this.idOf(snapshot.nativeId))
-      if (!session || !snapshot.live || this.isBridgeLive(session)) continue
-      const mark = `${snapshot.updatedAt}:${snapshot.live.status}:${snapshot.live.waitingFor ?? ''}`
-      if (snapshot.live.status !== 'waiting') this.closeCards(session.id, 'resolved', 'Claude does not wait any more', card => card.kind === 'permission' || card.requestId !== null)
-      const isBusyAgain = snapshot.live.status === 'busy' && Date.now() - (this.lastReads.get(session.id) ?? 0) < busyReadPause
+      if (!session || !this.shouldRead(session, snapshot)) continue
+      const mark = `${snapshot.updatedAt}:${snapshot.live?.status}:${snapshot.live?.waitingFor ?? ''}`
+      if (snapshot.live?.status !== 'waiting') this.closeCards(session.id, 'resolved', 'Claude does not wait any more', card => card.kind === 'permission' || card.requestId !== null)
+      const isBusyAgain = snapshot.live?.status === 'busy' && Date.now() - (this.lastReads.get(session.id) ?? 0) < busyReadPause
       if (this.readUntil.get(session.id) === mark || isBusyAgain) continue
       this.lastReads.set(session.id, Date.now())
       this.readUntil.set(session.id, mark)
       const events = await this.adapter.readEvents(snapshot.nativeId, snapshot.cwd, snapshot.live).catch(() => [])
+      if (events.some(event => event.kind === 'turn.completed')) this.endedWithAnswer.add(session.id)
+      else this.endedWithAnswer.delete(session.id)
       const modSawUntil = session.bridgeSeenAt ?? 0
       this.ingest(events.filter(event => event.kind !== 'file.changed' || event.occurredAt > modSawUntil))
       this.reopenQuestions(session.id, events.flatMap(event => (event.kind === 'question.asked' ? [event.payload.requestId] : [])))
-      if (snapshot.live.status === 'waiting' && snapshot.live.waitingFor !== 'input needed') this.ingest([stateEvent(snapshot)])
+      if (snapshot.live?.status === 'waiting' && snapshot.live.waitingFor !== 'input needed') this.ingest([stateEvent(snapshot)])
     }
   }
 
   /** Not every request ends with a question mark. Claude Desktop also marks a chat that waits for an action of the user. */
   takeNeeds(snapshots: SessionSnapshot[]) {
-    for (const { nativeId, needs, live } of snapshots) {
+    for (const snapshot of snapshots) {
+      const { nativeId, needs, live } = snapshot
       const session = this.sessions.get(this.idOf(nativeId))
-      if (!session?.turnId || !needs || live?.status !== 'idle' || session.execution !== 'idle') continue
+      if (!session?.turnId || !needs) continue
+      const isIdle = live?.status === 'idle' && session.execution === 'idle'
+      const isClosed = this.isClosedButWaiting(session, snapshot) && this.endedWithAnswer.has(session.id)
+      if (!isIdle && !isClosed) continue
       const isKnown = [...this.cards.values()].some(card => card.sessionId === session.id && card.kind === 'decision' && card.turnId === session.turnId)
       if (isKnown) continue
       const action = redact(needs.action).replace(/\*\*/g, '').replace(/^./, first => first.toUpperCase())

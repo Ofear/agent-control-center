@@ -37,7 +37,7 @@ export function App() {
   const isNarrow = useMedia('(max-width: 1000px)')
   const hasFilterBar = view === 'table' || view === 'sessions'
 
-  const queue = useMemo(() => (app ? queueOf(app.cards, app.sessions, now) : []), [app?.cards, app?.sessions, now])
+  const queue = useMemo(() => (app ? queueOf(app.cards, app.sessions, now).filter(item => app.sessions.get(item.card.sessionId)?.isListed) : []), [app?.cards, app?.sessions, now])
   const asking = useMemo(() => new Set(queue.filter(item => isAsk(item.card)).map(item => item.card.sessionId)), [queue])
   /** Filters work only where the user sees them. The search box is always there. */
   const filtersHere = useMemo(() => (hasFilterBar ? filters : { ...noFilters, search: filters.search }), [hasFilterBar, filters])

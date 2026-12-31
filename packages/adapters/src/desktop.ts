@@ -1,5 +1,5 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
 
@@ -9,8 +9,16 @@ type Row = DesktopSession & { ids: string[]; oldIds: string[] }
 
 const fileName = /^local_[0-9a-f-]{36}\.json$/
 
+/** Claude Desktop keeps its copy of the `claude` program in its data folder, so the path of that program tells the folder. */
+export const desktopFolderOf = (programPath: string): string => /^(.+)[\\/]claude-code[\\/]\d[^\\/]*[\\/]/.exec(programPath)?.[1] ?? ''
+
 /** The data folders where Claude Desktop can be. They are not in the public docs. */
 function dataFolders(): string[] {
+  const known = process.env.ACC_DESKTOP_DATA
+  return known && existsSync(known) ? [known] : usualFolders()
+}
+
+function usualFolders(): string[] {
   if (platform() === 'win32') return windowsFolders()
   return platform() === 'darwin' ? [join(homedir(), 'Library/Application Support/Claude')] : [join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'Claude')]
 }
@@ -33,22 +41,41 @@ export function findDesktopEngine(name: string): string | null {
   return null
 }
 
-/** The Store version of the Windows app keeps its files in its own package folder. */
-function windowsFolders(): string[] {
-  const packages = join(process.env.LOCALAPPDATA ?? '', 'Packages')
-  const store = existsSync(packages) ? readdirSync(packages).filter(name => name.startsWith('Claude_')).map(name => join(packages, name, 'LocalCache', 'Roaming', 'Claude')) : []
-  return [...store, join(process.env.APPDATA ?? '', 'Claude')]
+/** The Store version of the Windows app keeps its files in its own package folder. The name can also have an ending. The folder in use has the newest list. */
+export function windowsFolders(roaming = process.env.APPDATA ?? '', local = process.env.LOCALAPPDATA ?? ''): string[] {
+  const isClaude = (name: string) => /^claude([-_ ]|$)/i.test(name)
+  const store = namesIn(join(local, 'Packages')).filter(isClaude).map(name => join(local, 'Packages', name, 'LocalCache')).flatMap(cache => [join(cache, 'Roaming'), join(cache, 'Local')])
+  const folders = [...store, roaming, local].flatMap(base => namesIn(base).filter(isClaude).map(name => join(base, name)))
+  return folders.map(folder => ({ folder, time: listTime(folder) })).sort((a, b) => b.time - a.time).map(item => item.folder)
+}
+
+/** A folder that cannot be read counts as empty. It must not stop the search in the others. */
+function namesIn(folder: string): string[] {
+  try { return readdirSync(folder) } catch { return [] }
+}
+function changedAt(path: string): number {
+  try { return statSync(path).mtimeMs } catch { return 0 }
+}
+
+/** The time of the last change in the chat list. It has a folder for each account, and in it one for each team. Folders without a list come last. */
+function listTime(folder: string): number {
+  const list = join(folder, 'claude-code-sessions')
+  const accounts = namesIn(list).map(name => join(list, name))
+  const teams = accounts.flatMap(account => namesIn(account).map(name => join(account, name)))
+  return Math.max(...[list, ...accounts, ...teams].map(changedAt))
 }
 
 /** Reads the names and the archive state of Desktop sessions. It never writes there. */
 export class DesktopList {
+  private base: string | null = null
+  private foundAt = 0
   private readonly rows = new Map<string, { changedAt: number; row: Row | null }>()
 
   constructor(private readonly find = findDesktopFolder) {}
 
   /** The Desktop sessions by the id that Claude Code uses. Empty when Claude Desktop is not on this computer. */
   async read(): Promise<Map<string, DesktopSession>> {
-    const base = this.find()
+    const base = this.findBase()
     const folder = base && (await this.currentFolder(base))
     const names = folder ? await readdir(folder, { recursive: true }).catch(() => []) : []
     const files = names.filter(name => fileName.test(name.split(/[\\/]/).at(-1)!)).map(name => join(folder!, name))
@@ -60,6 +87,12 @@ export class DesktopList {
     for (const row of rows) for (const id of row.oldIds) found.set(id, { ...row, isListed: false, isPinned: false, needs: null })
     for (const row of rows) for (const id of row.ids) found.set(id, row)
     return found
+  }
+
+  /** The search looks into many folders, so its result is kept for one minute. */
+  private findBase(): string | null {
+    if (!this.base || Date.now() - this.foundAt > 60_000) Object.assign(this, { base: this.find(), foundAt: Date.now() })
+    return this.base
   }
 
   /** The sessions of the account that Claude Desktop uses now. Each account has its own folder. */

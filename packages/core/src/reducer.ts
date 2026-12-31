@@ -7,7 +7,7 @@ export function newSession(fields: Pick<Session, 'id' | 'provider' | 'hostId' | 
   return {
     surface: 'unknown', desktopId: null, title: 'Untitled session', titleOverride: null, goal: '', cwd: '', root: '', projectId: '',
     feature: 'General', featureOverride: null, branch: '', tags: [], pinned: false, isListed: true, execution: 'discovered', executionAt: 0,
-    waitingFor: null, connection: 'historical', startedAt: 0, lastEventAt: 0, bridgeSeenAt: null, turnId: null, latestPrompt: '',
+    waitingFor: null, connection: 'historical', startedAt: 0, lastEventAt: 0, bridgeSeenAt: null, turnId: null, turnAt: 0, latestPrompt: '',
     latestAnswer: '', plan: '', done: [], plannedPaths: [], changedPaths: {}, turnChanged: 0, capabilities: noCapabilities, aiSummary: null, pr: null, isDone: false,
     ...fields,
   }
@@ -22,10 +22,13 @@ function setExecution(session: Session, event: AgentEvent, execution: Session['e
   Object.assign(session, { execution, waitingFor, executionAt: event.occurredAt })
 }
 
+/** Opening or closing a chat is not work. Without this, a restart of Claude makes every old chat look new. */
+const isWork = (event: AgentEvent, before: Session) => before.lastEventAt === 0 || before.execution === 'running' || !(event.kind === 'session.started' || event.kind === 'session.ended' || (event.kind === 'session.state' && event.payload.status === 'idle'))
+
 /** Returns the session after one event. It does not change the session it gets. */
 export function applyEvent(before: Session, event: AgentEvent): Session {
-  const session: Session = { ...before, lastEventAt: Math.max(before.lastEventAt, event.occurredAt) }
-  const isOld = event.occurredAt < before.executionAt
+  const session: Session = { ...before, lastEventAt: isWork(event, before) ? Math.max(before.lastEventAt, event.occurredAt) : before.lastEventAt }
+  const isOldTurn = event.occurredAt < before.turnAt
   switch (event.kind) {
     case 'session.started':
       session.cwd ||= event.payload.cwd
@@ -43,8 +46,9 @@ export function applyEvent(before: Session, event: AgentEvent): Session {
       break
     }
     case 'turn.started':
-      if (isOld) break
+      if (isOldTurn) break
       session.turnId = event.payload.turnId
+      session.turnAt = event.occurredAt
       session.isDone = false
       session.aiSummary = null
       session.goal ||= ownWords(event.payload.text)
@@ -53,8 +57,9 @@ export function applyEvent(before: Session, event: AgentEvent): Session {
       setExecution(session, event, 'running')
       break
     case 'turn.completed':
-      if (isOld) break
+      if (isOldTurn) break
       session.turnId = event.payload.turnId
+      session.turnAt = event.occurredAt
       session.latestAnswer = event.payload.answer || session.latestAnswer
       if (event.payload.reason === 'answer' && event.payload.answer) addDone(session, firstSentence(event.payload.answer))
       setExecution(session, event, event.payload.reason === 'error' ? 'failed' : 'idle')
@@ -115,6 +120,10 @@ export function newCard(session: Session, at: number, input: CardInput): Attenti
 
 const close = (state: 'resolved' | 'obsolete', note: string, when: (card: AttentionItem) => boolean): CardChange => ({ op: 'close', state, note, when })
 
+export const sessionEnded = 'The session ended'
+/** Claude ended its turn with a question. It waits also while the chat is closed: the user can open the chat and answer. */
+export const isTextQuestion = (card: AttentionItem) => card.kind === 'decision' && card.requestId === null
+
 export function cardsFor(event: AgentEvent, session: Session): CardChange[] {
   return [close('resolved', 'The session sent news', card => card.id.includes('|quiet|')), ...changesFor(event, session)]
 }
@@ -134,9 +143,12 @@ function changesFor(event: AgentEvent, session: Session): CardChange[] {
     case 'turn.started':
       return isCurrent ? [close('obsolete', 'The session started a new turn', card => card.kind === 'stuck' || (card.kind === 'decision' && card.turnId !== event.payload.turnId))] : []
     case 'turn.completed':
-      return isCurrent ? turnCards(session, event.payload.reason, event.payload.answer, at) : []
-    case 'session.ended':
-      return isCurrent ? [close('obsolete', 'The session ended', card => card.kind !== 'review' && card.kind !== 'scope_violation')] : []
+      return isCurrent || session.turnId === event.payload.turnId ? turnCards(session, event.payload.reason, event.payload.answer, at) : []
+    case 'session.ended': {
+      // After /clear the window goes on with another chat, and nobody opens the run of a script again.
+      const canGoOn = session.surface !== 'sdk' && !['clear', 'replaced'].includes(event.payload.reason ?? '')
+      return isCurrent ? [close('obsolete', sessionEnded, card => card.kind !== 'review' && card.kind !== 'scope_violation' && !(canGoOn && isTextQuestion(card)))] : []
+    }
     case 'scope.blocked':
       return [{ op: 'open', card: scopeCard(session, event.payload.path, event.payload.revision, at, true) }]
     default:

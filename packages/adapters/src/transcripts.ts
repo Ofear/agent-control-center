@@ -7,10 +7,11 @@ import { join } from 'node:path'
 type Line = {
   type: string; uuid?: string; parentUuid?: string | null; logicalParentUuid?: string; isSidechain?: boolean; isMeta?: boolean; timestamp?: string; message?: unknown
   cwd?: string; gitBranch?: string; customTitle?: string; aiTitle?: string; lastPrompt?: string; relocatedCwd?: string; isCompactSummary?: boolean; sourceToolAssistantUUID?: string
+  entrypoint?: string
   attachment?: { type?: string; prompt?: unknown; source_uuid?: string }
 }
 export type Message = { type: string; uuid: string; timestamp?: string; message: unknown }
-export type SavedChat = { id: string; title: string; firstPrompt: string; cwd: string; branch: string; startedAt: number; updatedAt: number }
+export type SavedChat = { id: string; title: string; firstPrompt: string; cwd: string; branch: string; startedAt: number; updatedAt: number; isScript: boolean }
 
 const chatFile = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/
 const edgeSize = 128 * 1024
@@ -48,8 +49,14 @@ const textOf = (message: unknown): string => {
 /** Notes that Claude Code writes as user messages start with a tag, for example <local-command-caveat>. */
 const isTyped = (text: string) => text.trim() !== '' && !/^\s*(<[a-z][\w-]*>|\[Request interrupted)/.test(text)
 
+/** Claude also writes its own notes into old chats, for example when it opens them again. So the time of the file is not the time of the chat. */
+function lastMessageAt(lines: Line[]): number | null {
+  const last = lines.findLast(line => isMessage(line) && line.timestamp)
+  return last ? Date.parse(last.timestamp!) : null
+}
+
 /** The start and the end of a file hold all that the list needs, so big files stay fast. */
-async function readChat(id: string, path: string, size: number, updatedAt: number): Promise<SavedChat | null> {
+async function readChat(id: string, path: string, size: number, changedAt: number): Promise<SavedChat | null> {
   const file = await open(path)
   try {
     const head = parseLines((await readPart(file, 0, Math.min(size, edgeSize))).toString())
@@ -61,7 +68,7 @@ async function readChat(id: string, path: string, size: number, updatedAt: numbe
     const firstPrompt = textOf(prompt?.message).trim()
     const title = lines.findLast(line => line.customTitle)?.customTitle ?? lines.findLast(line => line.aiTitle)?.aiTitle ?? lines.findLast(line => line.lastPrompt)?.lastPrompt ?? firstPrompt
     return {
-      id, title, firstPrompt, updatedAt,
+      id, title, firstPrompt, updatedAt: lastMessageAt(size > edgeSize ? tail : head) ?? changedAt, isScript: lines.findLast(line => line.entrypoint)?.entrypoint?.startsWith('sdk') ?? false,
       cwd: lines.findLast(line => line.relocatedCwd)?.relocatedCwd ?? lines.find(line => line.cwd)?.cwd ?? '', branch: lines.findLast(line => line.gitBranch)?.gitBranch ?? '', startedAt: Date.parse(first.timestamp!),
     }
   } finally {

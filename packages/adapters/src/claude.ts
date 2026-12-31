@@ -65,12 +65,12 @@ export class ClaudeAdapter implements AgentAdapter {
       const old = found.get(row.sessionId)
       found.set(row.sessionId, {
         nativeId: row.sessionId, hostId: this.hostId, title: row.name ?? old?.title ?? 'Untitled session', cwd: row.cwd, branch: old?.branch ?? '',
-        surface: 'unknown', goal: old?.goal ?? '', startedAt: old?.startedAt || row.startedAt, updatedAt: old?.updatedAt ?? row.startedAt,
+        surface: old?.surface ?? 'unknown', goal: old?.goal ?? '', startedAt: old?.startedAt || row.startedAt, updatedAt: old?.updatedAt ?? row.startedAt,
         live: { status: row.status ?? 'idle', waitingFor: row.waitingFor },
       })
     }
     for (const [id, own] of desktop) if (own.isListed && own.cwd && !found.has(id)) found.set(id, this.withoutText(id, own))
-    return desktop.size ? [...found.values()].map(snapshot => asInDesktop(snapshot, desktop.get(snapshot.nativeId))) : [...found.values()]
+    return desktop.size ? [...found.values()].map(snapshot => asInDesktop(snapshot, desktop.get(snapshot.nativeId))) : [...found.values()].map(snapshot => ({ ...snapshot, isListed: snapshot.surface !== 'sdk' }))
   }
 
   /** Claude Desktop still lists this session, but Claude Code has no text of it any more. */
@@ -100,7 +100,7 @@ export class ClaudeAdapter implements AgentAdapter {
       this.historyAt = Date.now()
       this.history = chats.filter(chat => chat.cwd).map(chat => ({
         nativeId: chat.id, hostId: this.hostId, title: shorten(oneLine(chat.title || 'Untitled session'), 90), cwd: chat.cwd,
-        branch: chat.branch, surface: 'unknown', goal: chat.firstPrompt, startedAt: chat.startedAt, updatedAt: chat.updatedAt, live: null,
+        branch: chat.branch, surface: chat.isScript ? 'sdk' : 'unknown', goal: chat.firstPrompt, startedAt: chat.startedAt, updatedAt: chat.updatedAt, live: null,
       }))
       return this.history
     } catch (error) {
@@ -134,11 +134,10 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 }
 
-/** Gives a session the name and the place it has in Claude Desktop. */
+/** Gives a session the name and the place it has in Claude Desktop. A run that a script started has no person in it, so it is not in the normal list. */
 function asInDesktop(snapshot: SessionSnapshot, own: DesktopSession | undefined): SessionSnapshot {
-  const isListed = snapshot.live !== null || own?.isListed === true
-  if (!own) return { ...snapshot, isListed }
-  return { ...snapshot, isListed, title: own.title || snapshot.title, surface: 'desktop', desktopId: own.desktopId, isPinned: own.isPinned, needs: own.needs }
+  if (!own) return { ...snapshot, isListed: snapshot.live !== null && snapshot.surface !== 'sdk' }
+  return { ...snapshot, isListed: snapshot.live !== null || own.isListed, title: own.title || snapshot.title, surface: 'desktop', desktopId: own.desktopId, isPinned: own.isPinned, needs: own.needs }
 }
 
 /** Claude Code also writes its own notes as user messages. */

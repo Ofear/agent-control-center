@@ -89,6 +89,8 @@ export type Session = {
   lastEventAt: number
   bridgeSeenAt: number | null
   turnId: string | null
+  /** The time of the newest known start or end of a turn. */
+  turnAt: number
   latestPrompt: string
   latestAnswer: string
   plan: string
