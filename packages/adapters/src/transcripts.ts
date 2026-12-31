@@ -40,7 +40,7 @@ let lastFiles: ChatFile[] = []
 
 async function chatFiles(): Promise<ChatFile[]> {
   const base = projectsFolder()
-  const folders = await readdir(base, { withFileTypes: true }).catch(() => [])
+  const folders = await readdir(base, { withFileTypes: true }).catch(error => { if (error.code === 'ENOENT') return []; throw error })
   const lists = await Promise.all(folders.filter(folder => folder.isDirectory()).map(async folder => {
     const names = await readdir(join(base, folder.name)).catch(() => [])
     return names.flatMap(name => { const id = chatFile.exec(name)?.[1]; return id ? [{ id, path: join(base, folder.name, name) }] : [] })
@@ -95,7 +95,10 @@ export async function listChats(): Promise<SavedChat[]> {
     const key = `${info.size}:${info.mtimeMs}`
     let entry = known.get(path)
     if (entry?.key !== key) {
-      entry = { key, chat: await readChat(id, path, info.size, Math.floor(info.mtimeMs)).catch(() => null) }
+      // A file that another program holds now is read again the next time.
+      const chat = await readChat(id, path, info.size, Math.floor(info.mtimeMs)).catch(() => undefined)
+      if (chat === undefined) return
+      entry = { key, chat }
       known.set(path, entry)
     }
     if (entry.chat) chats.push(entry.chat)

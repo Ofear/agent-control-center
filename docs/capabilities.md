@@ -38,7 +38,7 @@ The real Desktop tests ran before the review fixes. After the fixes, the newest 
 | Install the mod | `extraKnownMarketplaces` and `enabledPlugins` in the Claude settings | yes |
 | Install from GitHub, start and stop the page from a chat | plugin with the program inside, `/control-center`, `$.process.run` | yes, with the real Claude Code program and a local copy of the repository (`tests/engine/plugin.test.ts`) |
 
-If the link or the id changes, only "Open in Claude" stops working. If the files change, the page shows all sessions with the names from Claude Code.
+If the link or the id changes, only "Open in Claude" stops working. If the files change, the page shows the chats of the last 7 days with the names from Claude Code, and Settings says so.
 
 ## Can the page live inside Claude Desktop?
 

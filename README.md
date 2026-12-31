@@ -80,8 +80,8 @@ In the zip, `check.cmd` (or `./start.sh --check`) shows what works on this compu
 | Home | First the chats that wait for you, as yellow notes. Then the last active chats, pinned chats, results to look at, and older chats. |
 | One by one | One open point at a time. Start it on Home, or press `F`. |
 | All chats | A table with sort and filters. |
-| Map | All chats in groups by project. You can move and close groups. |
-| Project impact | The parts of your system. Dashed: planned. Solid: changed. Dotted: may be affected. Red: outside the scope. |
+| Map | All chats in groups by project. Groups where nothing runs or waits are behind a button. You can move and close groups. |
+| Project impact | **Changes:** the parts of your system that change now, and which chat does it. First the ones that need care: outside the scope, or the same file in two chats. **Links:** a picture of the parts that use each other. Dashed: planned. Solid: changed. Dotted: may be affected. Red: outside the scope. |
 
 Click a chat to open it at the side.
 
@@ -113,6 +113,7 @@ This is **not a full wall**. After you allow a shell command, it can change any 
 | Notes, last active chats and older chats on Home | 9, 10 and 12, then a "Show all" button | no |
 | Waiting cards in the tab of Claude Desktop | 4 rows, then a "Show all" button | no |
 | Sessions in the list | not archived in Claude Desktop, or running now. Runs that a script started (`claude -p`, SDK) are not in it | filter "List" |
+| Chats in the list when the list of Claude Desktop is not found (Settings shows it) | only the last 7 days, because nothing tells which chats are archived | filter "List" |
 | Closed chats that Claude Desktop marks as waiting | found when they are at most 7 days old. Then the card stays until you answer or close it | no |
 | Map of the project | made by itself for projects with a running session, but not for your whole home folder. When the home folder is a Git repository, each folder in it is its own project | button on the map |
 | Old events and closed points are kept | 30 days | Settings |

@@ -7,7 +7,7 @@ export type TabChat = { id: string; name: string; note: string; place: string; a
 export type TabView = { asks: TabCard[]; looks: TabCard[]; recent: TabChat[]; running: number; chats: number; isReading: boolean }
 
 const maxRecent = 10
-const maxText = 1500
+const maxText = 6000
 const nameOf = (session: Session) => session.titleOverride ?? session.title
 const isRunning = (session: Session) => session.connection === 'live' && session.execution === 'running'
 
@@ -58,7 +58,7 @@ function cardOf(card: AttentionItem, engine: Engine, ownId: string, now: number)
   const isProblem = ['failed', 'uncertain'].includes(card.state)
   return {
     id: card.id, sessionId: card.sessionId, revision: card.revision, name: nameOf(session), title: isAsk(card) ? card.title : titleOfResult(card),
-    text: shorten([question, card.body].filter(Boolean).join('\n\n'), maxText),
+    text: shorten([question, card.body].filter(Boolean).join('\n\n').replace(/[\s-]+$/, ''), maxText),
     age: formatAge(now - card.createdAt),
     foot: [card.kind === 'decision' && !card.scopeNote ? '' : kindNames[card.scopeNote ? 'scope_violation' : card.kind], placeOf(session, engine)].filter(Boolean).join(' · '),
     isDanger: card.scopeNote !== '' || ['security', 'scope_violation'].includes(card.kind),

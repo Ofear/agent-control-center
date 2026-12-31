@@ -16,7 +16,7 @@ export function SessionTable({ app, shown, queue, selected, onSelect }: Props) {
   const waiting = useMemo(() => { const counts = new Map<string, number>(); for (const { card } of queue) if (isAsk(card)) counts.set(card.sessionId, (counts.get(card.sessionId) ?? 0) + 1); return counts }, [queue])
   const rows = useMemo(() => {
     const valueOf = (session: Parameters<typeof nameOf>[0]): string | number => ({ name: nameOf(session).toLowerCase(), state: stateFor(session, new Set(waiting.keys())).label, project: `${session.projectId} ${featureOf(session)}`, waiting: waiting.get(session.id) ?? 0, files: Object.keys(session.changedPaths).length, last: session.lastEventAt })[sort.by]
-    return [...app.sessions.values()].filter(session => shown.has(session.id)).sort((a, b) => { const [x, y] = [valueOf(a), valueOf(b)]; return (x < y ? -1 : x > y ? 1 : a.id.localeCompare(b.id)) * (sort.down ? -1 : 1) })
+    return [...app.sessions.values()].filter(session => shown.has(session.id)).sort((a, b) => { const [x, y] = [valueOf(a), valueOf(b)]; return (x < y ? -1 : x > y ? 1 : 0) * (sort.down ? -1 : 1) || b.lastEventAt - a.lastEventAt || a.id.localeCompare(b.id) })
   }, [app.sessions, shown, sort, waiting])
   const asking = useMemo(() => new Set(waiting.keys()), [waiting])
   const first = Math.max(0, Math.floor(top / rowHeight) - 5)

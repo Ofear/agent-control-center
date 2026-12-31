@@ -1,11 +1,11 @@
 import { chmodSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, test } from 'vitest'
-import { ClaudeAdapter, desktopFolderOf, DesktopList, windowsFolders } from '@acc/adapters'
+import { describe, expect, test, vi } from 'vitest'
+import { realpathSync } from 'node:fs'
+import { ClaudeAdapter, desktopFolderOf, DesktopList, isSpareFolder, programPathsOf, windowsFolders } from '@acc/adapters'
 import { Database, Engine } from '@acc/service'
 import { listChats } from '../../packages/adapters/src/transcripts'
-import { withoutSessionValues } from '../../packages/service/src/background'
 import { findPlace } from '../../packages/service/src/git'
 import { tabView } from '../../packages/service/src/tab'
 import { event, makeWorld, snapshot } from '../helpers'
@@ -234,10 +234,38 @@ describe('the list of chats', () => {
     expect((await listChats())[0]!.updatedAt).toBeGreaterThan(Date.parse('2026-03-01T00:00:00.000Z'))
   })
 
-  test('a run that a script started is not in the normal list, also when Claude Desktop is not found', async () => {
-    saveChats({ 1: [message('user', '2026-01-01T10:00:00.000Z', { entrypoint: 'sdk-cli' })], 2: [message('user', '2026-01-01T10:00:00.000Z', { entrypoint: 'cli' })], 3: [message('user', '2026-01-01T10:00:00.000Z', { entrypoint: 'sdk-cli' }), message('user', '2026-01-02T10:00:00.000Z', { entrypoint: 'cli' })] })
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a file that cannot be read now is read the next time', async () => {
+    saveChats({ 1: [message('user', '2026-01-01T10:00:00.000Z')] })
+    const file = join(process.env.CLAUDE_CONFIG_DIR!, 'projects/work', `${id(1)}.jsonl`)
+    chmodSync(file, 0)
+    expect(await listChats()).toEqual([])
+    chmodSync(file, 0o600)
+    expect(await listChats()).toHaveLength(1)
+  })
+
+  test('without the list of Claude Desktop, only new chats are listed, and no runs of scripts', async () => {
+    const at = (days: number) => new Date(Date.now() - days * day).toISOString()
+    saveChats({ 1: [message('user', at(1), { entrypoint: 'sdk-cli' })], 2: [message('user', at(1), { entrypoint: 'cli' })], 3: [message('user', at(2), { entrypoint: 'sdk-cli' }), message('user', at(1), { entrypoint: 'cli' })], 4: [message('user', at(30), { entrypoint: 'cli' })], 5: [message('user', at(1), { cwd: '/data/claude-code-spare/spare-1' })] })
     const adapter = new ClaudeAdapter('pc', () => '/not/here', new DesktopList(() => null))
-    expect(Object.fromEntries((await adapter.discover()).map(item => [item.nativeId, item.isListed]))).toEqual({ [id(1)]: false, [id(2)]: true, [id(3)]: true })
+    expect(Object.fromEntries((await adapter.discover()).map(item => [item.nativeId, item.isListed]))).toEqual({ [id(1)]: false, [id(2)]: true, [id(3)]: true, [id(4)]: false })
+    expect(adapter.health().find(item => item.id === 'claude-desktop')).toMatchObject({ ok: false, detail: expect.stringContaining('Not found') })
+  })
+
+  test('an empty chat that Claude Desktop keeps ready is not listed, and a chat that is gone leaves the list', async () => {
+    expect([isSpareFolder('C:\\Data\\Claude\\claude-code-spare\\spare-1'), isSpareFolder('/work/claude-code-spare-parts')]).toEqual([true, false])
+    const { engine, session } = await makeWorld([])
+    await engine.ensureSession({ nativeId: 'spare', cwd: '/repo/claude-code-spare/spare-1' })
+    expect(session('spare').isListed).toBe(false)
+    await engine.look([snapshot('a', { live: null }), snapshot('b')])
+    await engine.look([])
+    await engine.look([snapshot('b')])
+    expect(session('a').isListed).toBe(true)
+    vi.useFakeTimers({ now: Date.now() + 6 * 60_000 })
+    await engine.look([])
+    expect(session('a').isListed).toBe(true)
+    await engine.look([snapshot('b')])
+    vi.useRealTimers()
+    expect([session('a').isListed, session('b').isListed]).toEqual([false, true])
   })
 })
 
@@ -246,7 +274,35 @@ describe('the data folder of Claude Desktop', () => {
     expect(desktopFolderOf('C:\\Users\\me\\AppData\\Local\\Claude-3p\\claude-code\\2.1.354\\0c55\\claude.exe')).toBe('C:\\Users\\me\\AppData\\Local\\Claude-3p')
     expect(desktopFolderOf('/home/me/.config/Claude/claude-code/2.1.354/claude')).toBe('/home/me/.config/Claude')
     expect(desktopFolderOf('/home/me/.local/bin/claude')).toBe('')
-    expect(withoutSessionValues({ CLAUDE_CODE_EXECPATH: '/home/me/.config/Claude/claude-code/2.1.354/claude' })).toEqual({ ACC_DESKTOP_DATA: '/home/me/.config/Claude' })
+  })
+
+  test.skipIf(process.platform === 'win32')('the system tells the path of a running program', async () => {
+    expect((await programPathsOf([process.pid]))!.map(path => realpathSync(path))).toEqual([realpathSync(process.execPath)])
+    expect(await programPathsOf([])).toEqual([])
+    expect(((await programPathsOf([999_999_999])) ?? []).filter(Boolean)).toEqual([])
+  })
+
+  test('the folder of the running Claude Desktop is used, also when the search found another one', async () => {
+    const make = (title: string) => {
+      const folder = mkdtempSync(join(tmpdir(), 'acc-data-'))
+      mkdirSync(join(folder, 'claude-code-sessions/me/team'), { recursive: true })
+      const desktopId = 'local_00000000-0000-4000-8000-000000000001'
+      writeFileSync(join(folder, `claude-code-sessions/me/team/${desktopId}.json`), JSON.stringify({ sessionId: desktopId, cliSessionId: 'cli-1', title, isArchived: true }))
+      return folder
+    }
+    const [wrong, right] = [make('Wrong'), make('Right')]
+    const list = new DesktopList(() => join(wrong, 'claude-code-sessions'))
+    expect((await list.read()).get('cli-1')?.title).toBe('Wrong')
+    list.learn('/not/here')
+    list.learn(right)
+    expect((await list.read()).get('cli-1')?.title).toBe('Right')
+    const old = make('Old')
+    for (const part of ['', '/me', '/me/team']) utimesSync(join(old, `claude-code-sessions${part}`), 1000, 1000)
+    list.learn(old)
+    expect((await list.read()).get('cli-1')?.title).toBe('Right')
+    writeFileSync(join(right, 'config.json'), JSON.stringify({ lastKnownAccountUuid: 'me', lastActiveOrgUuid: 'empty' }))
+    mkdirSync(join(right, 'claude-code-sessions/me/empty'))
+    expect((await list.read()).get('cli-1')?.isListed).toBe(false)
   })
 
   test('on Windows the folder with the newest list is used', () => {
@@ -257,13 +313,14 @@ describe('the data folder of Claude Desktop', () => {
     const store = make(join(local, 'Packages/Claude_abc/LocalCache/Roaming/Claude'), 2000)
     make(join(roaming, 'Claude'), 1000)
     const newest = make(join(local, 'Claude-3p'), 3000)
-    mkdirSync(join(roaming, 'Claudette'), { recursive: true })
-    expect(windowsFolders(roaming, local)).toEqual([newest, store, join(roaming, 'Claude'), ...windowsFolders(roaming, local).slice(3)])
-    expect(windowsFolders(roaming, local).some(folder => folder.includes('Claudette'))).toBe(false)
+    mkdirSync(join(roaming, 'Other app'), { recursive: true })
+    expect(windowsFolders(roaming, local)).toEqual([newest, store, join(roaming, 'Claude')])
+    const otherName = make(join(local, 'Packages/Company.Desktop_xyz/LocalCache/Local/Assistant'), 4000)
+    expect(windowsFolders(roaming, local)[0]).toBe(otherName)
     expect(windowsFolders('/not/here', '/not/there')).toEqual([])
     if (process.platform === 'win32' || process.getuid?.() === 0) return
     chmodSync(join(roaming, 'Claude/claude-code-sessions/me'), 0)
-    expect(windowsFolders(roaming, local)[0]).toBe(newest)
+    expect(windowsFolders(roaming, local)[0]).toBe(otherName)
     chmodSync(join(roaming, 'Claude/claude-code-sessions/me'), 0o700)
   })
 })

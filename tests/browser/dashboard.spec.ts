@@ -48,6 +48,8 @@ test('the table finds one of 500 sessions, and draws only a few rows', async ({ 
 test('frontend only: the backend plan is red, the answer arrives, and the plan leaves the map', async ({ page }) => {
   await page.locator('.home .point', { hasText: 'compact profile' }).click()
   await view(page, 'Project impact')
+  await expect(page.locator('.part-card.out', { hasText: 'Backend API' })).toContainText('planned')
+  await view(page, 'Links')
   const backend = page.locator('.part-node', { hasText: 'Backend API' })
   await expect(backend).toHaveClass(/planned.*out|out.*planned/)
   await expect(page.locator('.part-node', { hasText: 'Frontend' }).first()).toHaveClass(/actual/)
@@ -323,12 +325,47 @@ test('the last active chats are on the first screen, the newest first', async ({
   }
 })
 
+test('project impact: the parts that change come first, the others are closed, and a chat opens from its part', async ({ page }) => {
+  await view(page, 'Project impact')
+  await expect(page.locator('.impact-list h2')).toHaveText(/parts? changes? now/)
+  const card = page.locator('.part-card').first()
+  await expect(card.locator('.part-chats li').first()).toContainText(/changed|planned/)
+  const quiet = page.locator('.quiet-parts')
+  if (await quiet.count()) await expect(quiet.locator('summary')).toContainText('without a change')
+  await card.locator('.part-name').click()
+  await expect(page.locator('.part-panel')).toBeVisible()
+  await card.locator('.part-chats .link').first().click()
+  await expect(page.locator('.sheet h2')).toBeVisible()
+  await expect(page.getByText('Shows one chat')).toBeVisible()
+})
+
+test('the map shows groups with active chats, and the old ones after a click', async ({ page }) => {
+  await page.route('**/api/state', async route => {
+    const answer = await route.fetch()
+    const state = await answer.json()
+    for (const session of state.sessions.filter((item: any) => item.connection !== 'live').slice(0, 3)) session.featureOverride = 'Forgotten work'
+    await route.fulfill({ response: answer, json: state })
+  })
+  await page.reload()
+  await view(page, 'Map')
+  await expect(page.locator('.bubble').first()).toBeVisible()
+  await expect(page.locator('.cluster', { hasText: 'Forgotten work' })).toHaveCount(0)
+  await page.getByRole('button', { name: /Show \d+ groups? where nothing runs/ }).click()
+  await expect(page.getByRole('button', { name: /Hide \d+ groups?/ })).toBeVisible()
+})
+
 for (const width of [380, 700, 875, 1600]) {
   test(`nothing is cut at ${width} pixels`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     for (const name of ['Home', 'All chats', 'Map', 'Project impact']) {
       await view(page, name)
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), name).toBeLessThanOrEqual(0)
+      if (name === 'Project impact') expect(await page.locator('.impact-list').evaluate(list => list.scrollWidth - list.clientWidth)).toBeLessThanOrEqual(0)
+      if (name === 'Project impact' && width === 380) {
+        await page.locator('.part-name').first().click()
+        expect((await page.locator('.part-panel').boundingBox())!.width).toBeGreaterThan(360)
+        await page.locator('.part-panel').getByRole('button', { name: 'Close' }).click()
+      }
     }
     await view(page, 'Home')
     const notes = await page.locator('.note').evaluateAll(items => items.map(item => { const box = item.getBoundingClientRect(); const own = item.parentElement!.getBoundingClientRect(); return box.right - own.right }))

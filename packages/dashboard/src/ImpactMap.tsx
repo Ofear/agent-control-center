@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, type Edge, type Node, type NodeProps, type OnNodesChange } from '@xyflow/react'
 import { isOpen as isCardOpen, type ComponentKind, type Impact, type ProjectComponent } from '@acc/core'
 import type { ProjectMap, SessionView } from '@acc/service/src/engine'
+import { ImpactList } from './ImpactList'
 import { componentKinds, nameOf } from './labels'
 import { post, saveLayout, type AppState } from './store'
 import { Problem, Section, StateMark } from './ui'
@@ -15,7 +16,8 @@ const layerInfo: { id: Layer; label: string; note: string }[] = [
   { id: 'actual', label: 'Changed', note: 'Files changed in this part.' },
   { id: 'downstream', label: 'May be affected', note: 'Uses a changed part. Its own files did not change.' },
 ]
-const columnOf: Record<ComponentKind, number> = { tests: 0, infra: 0, docs: 0, other: 0, frontend: 1, voice: 1, integration: 1, backend: 2, agents: 3, auth: 3, rag: 4, shared: 5, database: 5 }
+const groupOf: Record<ComponentKind, number> = { tests: 0, infra: 0, docs: 0, other: 0, frontend: 1, voice: 1, integration: 1, backend: 2, agents: 3, auth: 3, rag: 4, shared: 5, database: 5 }
+const maxRows = 6
 
 const PartNode = memo(({ data, selected }: NodeProps<Node<PartData>>) => (
   <div className={`part-node ${data.layers.join(' ')} ${data.isOut ? 'out' : ''} ${data.isFaded ? 'faded' : ''} ${selected ? 'on' : ''}`}>
@@ -30,14 +32,16 @@ const nodeTypes = { part: PartNode }
 
 function placeParts(map: ProjectMap, moved: Record<string, { x: number; y: number }>) {
   if (!map.edges.length) return new Map(map.components.map((component, index) => [component.id, moved[component.id] ?? { x: (index % 4) * 224, y: Math.floor(index / 4) * 124 }] as const))
-  const rows: number[] = []
-  const sorted = [...map.components].sort((a, b) => columnOf[a.kind] - columnOf[b.kind] || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id))
-  return new Map(sorted.map(component => {
-    const column = columnOf[component.kind]
-    const row = rows[column] ?? 0
-    rows[column] = row + 1
-    return [component.id, moved[component.id] ?? { x: column * 246, y: row * 130 }] as const
-  }))
+  const sorted = [...map.components].sort((a, b) => a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id))
+  const places = new Map<string, { x: number; y: number }>()
+  let column = 0
+  for (const group of [0, 1, 2, 3, 4, 5]) {
+    const parts = sorted.filter(component => groupOf[component.kind] === group)
+    // A long group gets more columns, so the text stays big enough to read.
+    parts.forEach((component, index) => places.set(component.id, moved[component.id] ?? { x: (column + Math.floor(index / maxRows)) * 246, y: (index % maxRows) * 130 }))
+    column += Math.ceil(parts.length / maxRows)
+  }
+  return places
 }
 
 export const ImpactMap = (props: Props) => <ReactFlowProvider><Impacts {...props} /></ReactFlowProvider>
@@ -49,26 +53,32 @@ function Impacts({ app, project, selected, shown, onSelect, onProject }: Props) 
   const [layers, setLayers] = useState<Record<Layer, boolean>>({ planned: true, actual: true, downstream: true })
   const [part, setPart] = useState<string | null>(null)
   const [isBefore, setBefore] = useState(false)
+  const [isGraph, setGraph] = useState(false)
   if (!map) return <div className="empty"><h2>No project yet</h2></div>
 
   const sessions = isOwn ? [session] : [...app.sessions.values()].filter(item => item.projectId === map.project.id && item.connection === 'live' && shown.has(item.id))
   const open = part ? map.components.find(component => component.id === part) : undefined
   const other = isBefore ? [] : [...new Set(sessions.flatMap(item => item.impacts.filter(impact => impact.componentId === 'unclassified').flatMap(impact => impact.paths)))]
+  /** A part without a link and without a change says nothing in a picture of links. */
+  const isInGraph = (id: string) => !map.edges.length || map.edges.some(edge => edge.from === id || edge.to === id) || sessions.some(item => item.impacts.some(impact => impact.componentId === id))
+  const linked: ProjectMap = { ...map, components: map.components.filter(component => isInGraph(component.id)) }
   return (
     <div className="impact">
       <div className="bar">
         <select aria-label="Project" value={map.project.id} onChange={event => { onProject(event.target.value); setPart(null) }}>{[...app.maps.values()].map(item => <option key={item.project.id} value={item.project.id}>{item.project.label}</option>)}</select>
+        <span className="view-switch" role="group" aria-label="How to show it"><button className={isGraph ? '' : 'on'} aria-pressed={!isGraph} onClick={() => setGraph(false)}>Changes</button><button className={isGraph ? 'on' : ''} aria-pressed={isGraph} onClick={() => setGraph(true)}>Links</button></span>
         <span>{isOwn ? <>Shows one chat: <b>{nameOf(session)}</b> <button className="link" onClick={() => onSelect(null)}>Show all live chats</button></> : <>{sessions.length} live {sessions.length === 1 ? 'chat' : 'chats'}</>}</span>
-        <span className="toggles">{layerInfo.map(layer => <label key={layer.id} className={`legend ${layer.id}`} title={layer.note}><input type="checkbox" checked={layers[layer.id]} disabled={isBefore} onChange={event => setLayers({ ...layers, [layer.id]: event.target.checked })} />{layer.label}</label>)}</span>
-        <button className="button" aria-pressed={isBefore} onClick={() => setBefore(!isBefore)}>{isBefore ? 'Show the changes' : 'Show the system only'}</button>
+        {isGraph && <span className="toggles">{layerInfo.map(layer => <label key={layer.id} className={`legend ${layer.id}`} title={layer.note}><input type="checkbox" checked={layers[layer.id]} disabled={isBefore} onChange={event => setLayers({ ...layers, [layer.id]: event.target.checked })} />{layer.label}</label>)}</span>}
+        {isGraph && <button className="button" aria-pressed={isBefore} onClick={() => setBefore(!isBefore)}>{isBefore ? 'Show the changes' : 'Show the system only'}</button>}
       </div>
       <div className="impact-body">
-        <Graph key={map.project.id} app={app} map={map} sessions={isBefore ? [] : sessions} layers={layers} part={part} onPart={setPart} scoped={isOwn ? session : undefined} />
+        {!isGraph ? <ImpactList map={map} sessions={sessions} part={part} onPart={setPart} onSelect={onSelect} /> : <Graph key={map.project.id} app={app} map={linked} sessions={isBefore ? [] : sessions} layers={layers} part={part} onPart={setPart} scoped={isOwn ? session : undefined} />}
         {open && <PartPanel key={open.id} component={open} map={map} app={app} onSelect={onSelect} onClose={() => setPart(null)} />}
       </div>
       <div className="bar foot">
         <span>{map.project.mappedAt ? `Made from the folders and imports. ${map.note}` : 'The map is not made yet.'}</span>
-        {other.length > 0 && <span title={other.join('\n')}>{other.length} changed or planned files are in no part</span>}
+        {isGraph && linked.components.length < map.components.length && <span>{map.components.length - linked.components.length} parts without links are not shown</span>}
+        {isGraph && other.length > 0 && <span title={other.join('\n')}>{other.length} changed or planned files are in no part</span>}
         {app.mode === 'real' && <button className="button" onClick={() => void post('/api/map/build', { id: map.project.id })}>{map.project.mappedAt ? 'Read the code again' : 'Read the code and make the map'}</button>}
         <AddPart projectId={map.project.id} />
       </div>

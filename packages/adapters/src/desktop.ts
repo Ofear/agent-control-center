@@ -1,7 +1,9 @@
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { readdir, readFile, readlink, stat } from 'node:fs/promises'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 
 /** One session in the sidebar of Claude Desktop. */
 export type DesktopSession = { desktopId: string; title: string; cwd: string; startedAt: number; isListed: boolean; isPinned: boolean; at: number; needs: { action: string; detail: string } | null }
@@ -9,16 +11,25 @@ type Row = DesktopSession & { ids: string[]; oldIds: string[] }
 
 const fileName = /^local_[0-9a-f-]{36}\.json$/
 
-/** Claude Desktop keeps its copy of the `claude` program in its data folder, so the path of that program tells the folder. */
+/** Claude Desktop keeps its copy of the `claude` program in its data folder, so the path of a running program tells the folder. */
 export const desktopFolderOf = (programPath: string): string => /^(.+)[\\/]claude-code[\\/]\d[^\\/]*[\\/]/.exec(programPath)?.[1] ?? ''
+
+/** While Claude Desktop has no chat open, it keeps an empty one ready in this folder. It is not a chat of the user. */
+export const isSpareFolder = (cwd: string) => /[\\/]claude-code-spare([\\/]|$)/.test(cwd)
+
+/** The paths of running programs. Null when the system gave no answer. */
+export async function programPathsOf(pids: number[]): Promise<string[] | null> {
+  if (!pids.length) return []
+  try {
+    if (platform() === 'linux') return await Promise.all(pids.map(pid => readlink(`/proc/${pid}/exe`).catch(() => '')))
+    const [command, args] = platform() === 'win32' ? ['powershell', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pids.join(',')} -ErrorAction SilentlyContinue).Path`]] : ['ps', ['-o', 'comm=', '-p', pids.join(',')]]
+    const { stdout } = await promisify(execFile)(command as string, args as string[], { timeout: 15_000, windowsHide: true })
+    return stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  } catch { return null }
+}
 
 /** The data folders where Claude Desktop can be. They are not in the public docs. */
 function dataFolders(): string[] {
-  const known = process.env.ACC_DESKTOP_DATA
-  return known && existsSync(known) ? [known] : usualFolders()
-}
-
-function usualFolders(): string[] {
   if (platform() === 'win32') return windowsFolders()
   return platform() === 'darwin' ? [join(homedir(), 'Library/Application Support/Claude')] : [join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'Claude')]
 }
@@ -41,12 +52,12 @@ export function findDesktopEngine(name: string): string | null {
   return null
 }
 
-/** The Store version of the Windows app keeps its files in its own package folder. The name can also have an ending. The folder in use has the newest list. */
-export function windowsFolders(roaming = process.env.APPDATA ?? '', local = process.env.LOCALAPPDATA ?? ''): string[] {
-  const isClaude = (name: string) => /^claude([-_ ]|$)/i.test(name)
-  const store = namesIn(join(local, 'Packages')).filter(isClaude).map(name => join(local, 'Packages', name, 'LocalCache')).flatMap(cache => [join(cache, 'Roaming'), join(cache, 'Local')])
-  const folders = [...store, roaming, local].flatMap(base => namesIn(base).filter(isClaude).map(name => join(base, name)))
-  return folders.map(folder => ({ folder, time: listTime(folder) })).sort((a, b) => b.time - a.time).map(item => item.folder)
+/** On Windows the folder has different names, and the Store version keeps it inside its own package. So this looks for the content, not for a name. The folder in use has the newest list. */
+export function windowsFolders(roaming = process.env.APPDATA ?? join(homedir(), 'AppData/Roaming'), local = process.env.LOCALAPPDATA ?? join(homedir(), 'AppData/Local')): string[] {
+  const store = namesIn(join(local, 'Packages')).map(name => join(local, 'Packages', name, 'LocalCache')).flatMap(cache => [join(cache, 'Roaming'), join(cache, 'Local')])
+  const folders = [...store, roaming, local].flatMap(base => namesIn(base).map(name => join(base, name)))
+  const isDesktop = (folder: string) => existsSync(join(folder, 'claude-code-sessions')) || existsSync(join(folder, 'claude-code'))
+  return folders.filter(isDesktop).map(folder => ({ folder, time: listTime(folder) })).sort((a, b) => b.time - a.time).map(item => item.folder)
 }
 
 /** A folder that cannot be read counts as empty. It must not stop the search in the others. */
@@ -67,7 +78,9 @@ function listTime(folder: string): number {
 
 /** Reads the names and the archive state of Desktop sessions. It never writes there. */
 export class DesktopList {
-  private base: string | null = null
+  /** The folder with the chat list. Null when it was not found. */
+  base: string | null = null
+  private readonly learned = new Set<string>()
   private foundAt = 0
   private readonly rows = new Map<string, { changedAt: number; row: Row | null }>()
 
@@ -89,9 +102,20 @@ export class DesktopList {
     return found
   }
 
+  /** The folder of a running Claude Desktop is the right one, also when another folder has a list too. With two of them, the one with the newest list counts. */
+  learn(dataFolder: string) {
+    if (!dataFolder || process.env.ACC_DESKTOP || this.learned.has(dataFolder) || !existsSync(join(dataFolder, 'claude-code-sessions'))) return
+    this.learned.add(dataFolder)
+    this.foundAt = 0
+  }
+
   /** The search looks into many folders, so its result is kept for one minute. */
   private findBase(): string | null {
-    if (!this.base || Date.now() - this.foundAt > 60_000) Object.assign(this, { base: this.find(), foundAt: Date.now() })
+    if (Date.now() - this.foundAt > 60_000) {
+      const newest = [...this.learned].sort((a, b) => listTime(b) - listTime(a))[0]
+      this.base = newest ? join(newest, 'claude-code-sessions') : this.find()
+      this.foundAt = Date.now()
+    }
     return this.base
   }
 
@@ -100,7 +124,8 @@ export class DesktopList {
     try {
       const { lastKnownAccountUuid, lastActiveOrgUuid } = JSON.parse(await readFile(join(folder, '..', 'config.json'), 'utf8'))
       const own = join(folder, String(lastKnownAccountUuid), String(lastActiveOrgUuid))
-      return existsSync(own) ? own : folder
+      const hasChats = (await readdir(own).catch(() => [])).some(name => fileName.test(name))
+      return hasChats ? own : folder
     } catch { return folder }
   }
 

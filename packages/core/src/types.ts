@@ -23,12 +23,32 @@ export const Question = z.object({
 })
 export type Question = z.infer<typeof Question>
 
+/** The question and the short answers that Claude gave for the "next step" box of Claude Desktop. */
+export const NextStep = z.object({ question: z.string().min(1), choices: z.array(z.object({ label: z.string().min(1), text: z.string(), message: z.string() })).max(6) })
+export type NextStep = z.infer<typeof NextStep>
+
+const textOf = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
+/** Reads what Claude gave to the box. The versions of Claude Desktop use different names for the text below an answer, so any other text of an answer counts. */
+export function readNextStep(input: unknown): NextStep | undefined {
+  const known = NextStep.safeParse(input)
+  if (known.success) return known.data
+  const { ask, actions } = (input ?? {}) as { ask?: unknown; actions?: unknown }
+  if (!textOf(ask)) return undefined
+  let list = actions
+  if (typeof actions === 'string') try { list = JSON.parse(actions) } catch { list = [] }
+  const choices = (Array.isArray(list) ? list : []).flatMap(item => {
+    const { label, message, action, ...others } = (item ?? {}) as Record<string, unknown>
+    return textOf(label) ? [{ label: textOf(label), text: Object.values(others).map(textOf).find(Boolean) ?? '', message: textOf(message) }] : []
+  })
+  return { question: textOf(ask), choices: choices.slice(0, 6) }
+}
+
 const payloads = {
   'session.started': z.object({ cwd: z.string(), entrypoint: z.string().optional(), desktopId: z.string().optional(), version: z.string().optional(), replaces: z.string().optional() }),
   'session.ended': z.object({ reason: z.string().optional() }),
   'session.state': z.object({ status: z.enum(['busy', 'waiting', 'idle']), waitingFor: z.string().optional(), detail: z.string().optional() }),
   'turn.started': z.object({ turnId: z.string(), text: z.string() }),
-  'turn.completed': z.object({ turnId: z.string(), answer: z.string(), reason: z.string(), durationMs: z.number().optional() }),
+  'turn.completed': z.object({ turnId: z.string(), answer: z.string(), reason: z.string(), durationMs: z.number().optional(), nextStep: z.unknown().transform(readNextStep).optional() }),
   'question.asked': z.object({ requestId: z.string(), questions: z.array(Question).min(1) }),
   'question.closed': z.object({ requestId: z.string(), by: z.enum(['claude', 'dashboard']), answers: z.record(z.string(), z.string()).optional() }),
   'plan.proposed': z.object({ requestId: z.string(), plan: z.string() }),

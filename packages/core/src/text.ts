@@ -1,4 +1,4 @@
-import type { DecisionOption, Question } from './types'
+import type { NextStep, DecisionOption, Question } from './types'
 
 export const shorten = (text: string, max: number) => (text.length <= max ? text : text.slice(0, max - 1).trimEnd() + '…')
 /** Runs a job for each item, some at the same time. */
@@ -33,8 +33,39 @@ export function findListedChoices(answer: string): string[] {
     const match = /^(?:[-*]\s*)?\**(?:option\s+)?([1-6]|[A-F])\**[.):]\s+(.{3,})$/i.exec(line)
     if (match?.[2]) choices.push(oneLine(match[2].replace(/[*_`]/g, '')))
   }
-  return choices.length >= 2 && choices.length <= 4 ? choices : []
+  const areQuestions = choices.some(choice => choice.endsWith('?'))
+  return choices.length >= 2 && choices.length <= 4 && !areQuestions ? choices : []
 }
+
+type Choice = { text: string; reason: string; isBest: boolean; message?: string }
+const isPraise = (reason: string) => /\b(my pick|recommend\w*|i suggest|best)\b/i.test(reason) && !/\b(not|never|no)\b|n't\b/i.test(reason)
+/** "Your choices: " or "Reply **yes** or **no**". */
+const choicesStart = /\b(?:(?:choices?|options?|choose|pick)\b[^:*]{0,40}:|(?:reply|say|answer|type)\s+(?:with\s+)?(?=\*\*))/i
+const boldPart = /\*\*([^*]{2,60}?)[.:]?\*\*(?:\s*\(([^)]*)\))?/g
+
+/** Reads choices from a sentence such as: Your choices: **Fix it** (my pick), **Wait**, or **Stop**. */
+export function findNamedChoices(answer: string): Choice[] {
+  const line = answer.split('\n').slice(-14).findLast(text => choicesStart.test(text))
+  if (!line) return []
+  const start = choicesStart.exec(line)!
+  const startAt = start.index + start[0].length - 1
+  const found = [...line.matchAll(boldPart)].filter(match => match.index > startAt).map(([, text, reason = '']) => ({ text: oneLine(text!), reason: oneLine(reason), isBest: isPraise(reason) }))
+  return found.length >= 2 && found.length <= 5 ? found : []
+}
+
+const yesNoQuestion = /^(should|shall|do|does|may|can|could|would|is|are|want)\b/i
+/** Reads short answers from the end of a question such as: Shall I publish it: yes, or not yet? */
+export function findShortAnswers(question: string): string[] {
+  const end = /:\s+([^:?]*\bor\b[^:?]*)\?*$/.exec(question)?.[1]
+  const parts = end?.split(/\s*,\s*or\s+|\s+or\s+|\s*,\s*/).map(part => part.trim()).filter(Boolean) ?? []
+  if (parts.length < 2 || parts.length > 4 || parts.some(part => part.length > 40)) return []
+  // "Should I delete these: old-1, old-2?" names things. It does not name answers.
+  if (yesNoQuestion.test(question) && !parts.some(part => /^(yes|no|not)\b/i.test(part))) return []
+  return parts.map(part => part.replace(/^[a-z](?=[a-z]*(\s|$))/, first => first.toUpperCase()))
+}
+
+/** An answer that only stops something is safe, also when the question is about something big. */
+const isRefusal = (text: string) => /^(no\b|not\b|don.t\b|do not\b|later\b|wait\b|stop\b|skip\b|cancel\b|keep\b)/i.test(text.trim())
 
 const isRisky = (text: string) => /\b(delete|drop|remove all|force[- ]push|push|deploy|release|publish|merge|migrat\w*|reset --hard|production|pay|send (?:it|the|an?) (?:mail|email|message))\b/i.test(text)
 export const riskOf = (text: string): 'low' | 'high' => (isRisky(text) ? 'high' : 'low')
@@ -56,11 +87,18 @@ export function optionsFromQuestion(question: Question): DecisionOption[] {
 }
 
 /** Buttons for a question the agent wrote as plain text. Each one quotes the question or its list. */
-export function optionsFromText(question: string, answer: string): DecisionOption[] {
-  const choices = findListedChoices(answer)
+export function optionsFromText(question: string, answer: string, nextStep?: NextStep): DecisionOption[] {
   const make = (id: string, label: string, instruction: string, rationale: string): DecisionOption =>
     ({ id, label, instruction, rationale, tradeoff: '', recommended: false, risk: riskOf(instruction), action: 'message', source: 'rules' })
-  if (choices.length) return choices.map((choice, index) => make(`t${index}`, shorten(choice, 60), `About your question "${question}": choose this option: ${choice}`, 'From the list the agent wrote'))
+  const choose = ({ text, reason, isBest, message }: Choice, index: number): DecisionOption => {
+    const option = make(`t${index}`, shorten(text, 60), message || `About your question "${question}": choose this option: ${text}`, reason)
+    return { ...option, recommended: isBest, risk: isRefusal(text) && !isRisky(`${text} ${message ?? ''}`) ? 'low' : riskOf([question, text, reason, message].join(' ')) }
+  }
+  const plain = (texts: string[]) => texts.map(text => ({ text, reason: '', isBest: false }))
+  // The answers that Claude made for its own box are the best ones, and the first of them is what Claude suggests.
+  if (nextStep?.choices.length) return nextStep.choices.map(({ label, text, message }, index) => choose({ text: label, reason: text, isBest: index === 0 && nextStep.choices.length > 1, message }, index))
+  const choices = [plain(findListedChoices(answer)), findNamedChoices(answer), plain(findShortAnswers(question))].find(list => list.length)
+  if (choices) return choices.map(choose)
 
   const proposal = /^(?:should i|shall i|do you want me to|would you like me to|may i|can i|want me to)\s+(.+?)\?*$/i.exec(question)?.[1]
   if (!proposal) return []

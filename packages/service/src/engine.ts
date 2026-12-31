@@ -6,7 +6,7 @@ import {
 } from '@acc/core'
 import { componentOf, coverageOf, findViolations, matchesGlob, pathInRoot, toPolicy, type Coverage, type ScopePolicy } from '@acc/policy'
 import { discoverComponents, discoverEdges, impactsOf, mentionedComponents } from '@acc/project-graph'
-import type { AgentAdapter, SessionSnapshot } from '@acc/adapters'
+import { isSpareFolder, type AgentAdapter, type SessionSnapshot } from '@acc/adapters'
 import type { Database } from './database'
 import { findPlace, isHomeOrAbove, isScratch, projectLabel, projectOf, type Place, type WorkState } from './git'
 
@@ -24,6 +24,7 @@ const noScopeRevision = 0
 /** A closed chat that waited longer than this is not brought back by itself. */
 const waitingDays = 7
 const partSize = 200
+const lostAfter = 5 * 60_000
 const placesAtOnce = 8
 /** Chats that run come first, then chats that wait, then the newest. */
 function newestFirst(snapshots: SessionSnapshot[]): SessionSnapshot[] {
@@ -53,6 +54,7 @@ export class Engine extends EventEmitter {
   private readonly lastReads = new Map<string, number>()
   private readonly lastLive = new Map<string, number>()
   private readonly lookedAt = new Set<string>()
+  private readonly lostSince = new Map<string, number>()
   /** Closed chats whose last message is an answer from Claude. */
   private readonly endedWithAnswer = new Set<string>()
   private readonly readUntil = new Map<string, string>()
@@ -152,7 +154,7 @@ export class Engine extends EventEmitter {
     const session = newSession({
       id, provider: this.adapter.provider, hostId: this.hostId, nativeId: input.nativeId, cwd: toPosix(input.cwd), root: place.root, projectId: place.project,
       title: redact(input.title ?? 'Untitled session'), goal: redact(ownWords(input.goal ?? '')), branch: input.branch ?? '', surface: input.surface ?? 'unknown', startedAt: input.startedAt ?? Date.now(), lastEventAt: input.updatedAt ?? 0,
-      feature: featureFrom(input.branch ?? '', input.cwd, place), desktopId: input.desktopId ?? null, isListed: input.isListed ?? true, pinned: input.isPinned ?? false,
+      feature: featureFrom(input.branch ?? '', input.cwd, place), desktopId: input.desktopId ?? null, isListed: input.isListed ?? !isSpareFolder(input.cwd), pinned: input.isPinned ?? false,
     })
     this.saveSession(session)
     return session
@@ -199,8 +201,21 @@ export class Engine extends EventEmitter {
         this.takeNeeds(part)
         afterPart()
       }
+      this.hideLost(sorted)
       this.hasSeenAll = true
     } finally { this.isReading = false }
+  }
+
+  /** A chat that is not on this computer any more stays in the database, but not in the list. One bad look must not hide it, so it must be away for some minutes. */
+  private hideLost(all: SessionSnapshot[], now = Date.now()) {
+    if (!all.length) return
+    const known = new Set(all.map(snapshot => this.idOf(snapshot.nativeId)))
+    for (const session of this.sessions.values()) {
+      if (!session.isListed || known.has(session.id) || this.isBridgeLive(session)) { this.lostSince.delete(session.id); continue }
+      const since = this.lostSince.get(session.id) ?? now
+      this.lostSince.set(session.id, since)
+      if (now - since > lostAfter) this.saveSession({ ...session, isListed: false })
+    }
   }
 
   /** Takes the list of sessions from the adapter, or a part of it. Folders that are not approved stay out of the database. */
@@ -268,8 +283,22 @@ export class Engine extends EventEmitter {
   /** The mod tells everything that happens while it runs. The transcript tells what was before that. */
   private shouldRead(session: Session, snapshot: SessionSnapshot): boolean {
     const hasMissedTurn = snapshot.live?.status === 'idle' && snapshot.updatedAt > session.turnAt
+    if (this.openQuestionWithoutChoices(session)) return true
     if (this.isBridgeLive(session)) return hasMissedTurn
     return snapshot.live !== null || this.isClosedButWaiting(session, snapshot) || this.hasOlderQuestion(session, snapshot)
+  }
+
+  private openQuestionWithoutChoices(session: Session): AttentionItem | undefined {
+    return [...this.cards.values()].find(card => card.sessionId === session.id && isOpen(card) && isTextQuestion(card) && !card.options.length)
+  }
+
+  /** Older versions did not find all choices, so an old card can have no buttons. The text of the chat has them. */
+  private addMissingChoices(session: Session, events: AgentEvent[]) {
+    const card = this.openQuestionWithoutChoices(session)
+    const last = events.findLast(event => event.kind === 'turn.completed')
+    if (!card || last?.kind !== 'turn.completed' || last.payload.answer !== card.body) return
+    const { title, options } = textQuestionCard(session, last.payload.nextStep?.question ?? card.title, card.body, card.createdAt, last.payload.nextStep)
+    if (options.length) this.updateCard(card.id, { title, options, revision: card.revision + 1 })
   }
 
   /** The chat went on after its question, for example while this program was closed. */
@@ -296,6 +325,7 @@ export class Engine extends EventEmitter {
       else this.endedWithAnswer.delete(session.id)
       const modSawUntil = session.bridgeSeenAt ?? 0
       this.ingest(events.filter(event => event.kind !== 'file.changed' || event.occurredAt > modSawUntil))
+      this.addMissingChoices(session, redact(events))
       this.reopenQuestions(session.id, events.flatMap(event => (event.kind === 'question.asked' ? [event.payload.requestId] : [])))
       if (snapshot.live?.status === 'waiting' && snapshot.live.waitingFor !== 'input needed') this.ingest([stateEvent(snapshot)])
     }

@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process'
 import { existsSync, openSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { desktopFolderOf } from '@acc/adapters'
 
 export type Place = { address: string; dataDir: string; serviceFile: string; version: string }
 type Health = { app?: string; version?: string }
@@ -47,8 +46,7 @@ export function isOlder(version: string, than: string): boolean {
 export function withoutSessionValues(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const isFromDesktop = Boolean(env.CLAUDE_CODE_HOST_SESSION_ID)
   const isOfSession = (name: string) => (name.startsWith('CLAUDE') && name !== 'CLAUDE_CONFIG_DIR') || (isFromDesktop && name.startsWith('ANTHROPIC_'))
-  const desktopData = env.ACC_DESKTOP_DATA ?? desktopFolderOf(env.CLAUDE_CODE_EXECPATH ?? '')
-  return { ...Object.fromEntries(Object.entries(env).filter(([name]) => !isOfSession(name))), ...(desktopData && { ACC_DESKTOP_DATA: desktopData }) }
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !isOfSession(name)))
 }
 
 /** After an update, Claude can delete the folder of the old version while its page still runs. */

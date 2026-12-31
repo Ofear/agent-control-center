@@ -1,4 +1,4 @@
-import type { AgentEvent, AttentionItem, AttentionKind, Capabilities, CardState, DecisionOption, Evidence, Question, Session } from './types'
+import type { AgentEvent, AttentionItem, AttentionKind, Capabilities, CardState, DecisionOption, Evidence, NextStep, Question, Session } from './types'
 import { findClosingQuestion, findPaths, firstSentence, oneLine, ownWords, optionsFromQuestion, optionsFromText, shorten } from './text'
 
 const noCapabilities: Capabilities = { read: false, live: false, open: false, reply: false, guard: false, why: 'Not connected yet' }
@@ -143,7 +143,7 @@ function changesFor(event: AgentEvent, session: Session): CardChange[] {
     case 'turn.started':
       return isCurrent ? [close('obsolete', 'The session started a new turn', card => card.kind === 'stuck' || (card.kind === 'decision' && card.turnId !== event.payload.turnId))] : []
     case 'turn.completed':
-      return isCurrent || session.turnId === event.payload.turnId ? turnCards(session, event.payload.reason, event.payload.answer, at) : []
+      return isCurrent || session.turnId === event.payload.turnId ? turnCards(session, event.payload.reason, event.payload.answer, at, event.payload.nextStep) : []
     case 'session.ended': {
       // After /clear the window goes on with another chat, and nobody opens the run of a script again.
       const canGoOn = session.surface !== 'sdk' && !['clear', 'replaced'].includes(event.payload.reason ?? '')
@@ -188,7 +188,7 @@ function stateCards(session: Session, { status, waitingFor, detail }: { status: 
   }) }]
 }
 
-function turnCards(session: Session, reason: string, answer: string, at: number): CardChange[] {
+function turnCards(session: Session, reason: string, answer: string, at: number, nextStep?: NextStep): CardChange[] {
   if (reason === 'error' || reason === 'refusal') {
     return [{ op: 'open', card: newCard(session, at, {
       key: `failed|${session.turnId}`, kind: 'stuck', blocking: true, title: reason === 'error' ? 'The last turn ended with an error' : 'The model refused the last turn',
@@ -197,16 +197,16 @@ function turnCards(session: Session, reason: string, answer: string, at: number)
   }
   if (reason !== 'answer') return []
   const changes: CardChange[] = [close('obsolete', 'A newer turn ended', card => card.kind === 'decision' && card.requestId === null && card.turnId !== session.turnId)]
-  const question = findClosingQuestion(answer)
-  if (question) changes.push({ op: 'open', card: textQuestionCard(session, question, answer, at) })
+  const question = nextStep?.question ?? findClosingQuestion(answer)
+  if (question) changes.push({ op: 'open', card: textQuestionCard(session, question, answer, at, nextStep) })
   else if (session.turnChanged > 0) changes.push({ op: 'open', card: reviewCard(session, answer, at) })
   return changes
 }
 
-export function textQuestionCard(session: Session, question: string, answer: string, at: number): AttentionItem {
+export function textQuestionCard(session: Session, question: string, answer: string, at: number, nextStep?: NextStep): AttentionItem {
   return newCard(session, at, {
     key: `text|${session.turnId}`, kind: 'decision', confidence: 'inferred', title: shorten(question, 140), body: answer,
-    whyNow: 'The session ended its turn with a question. It is idle now.', options: optionsFromText(question, answer), paths: findPaths(answer),
+    whyNow: 'The session ended its turn with a question. It is idle now.', options: optionsFromText(question, answer, nextStep), paths: findPaths(answer),
     evidence: [{ label: 'Last message', detail: firstSentence(answer), at }],
   })
 }

@@ -32,6 +32,7 @@ let ticksToSkip = 0
 let lastTurnId: string | null = null
 let policy: ScopePolicy | null = null
 let lastAsk = ''
+let nextStep: { ask: unknown; actions: unknown } | undefined
 let planPath = ''
 let queue: unknown[] = []
 let results: Result[] = []
@@ -334,6 +335,7 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       await followSession($)
       lastTurnId = e.turnId
+      nextStep = undefined
       void report($, 'turn.started', { turnId: e.turnId, text: e.text.slice(0, 20_000) })
     }
     return next(e)
@@ -342,7 +344,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
       lastTurnId = e.turnId
-      void report($, 'turn.completed', { turnId: e.turnId, answer: e.answer.slice(0, 20_000), reason: e.reason, durationMs: e.durationMs })
+      void report($, 'turn.completed', { turnId: e.turnId, answer: e.answer.slice(0, 20_000), reason: e.reason, durationMs: e.durationMs, nextStep })
     }
     return next(e)
   })
@@ -351,6 +353,12 @@ export const register: Register = on => {
     if (!isAllowed) return next(e)
     void report($, 'question.asked', { requestId: e.tool_use_id, questions: e.questions })
     return askBoth($, e, next, reply => ({ result: { questions: e.questions, answers: toAnswers(e.questions, reply.values) } }))
+  })
+
+  // Claude Desktop shows these answers in its "next step" box. The cards show the same ones.
+  on('tool.call', { tool: 'mcp__ccd_turn__wrap_up' }, async ($, e: any, next) => {
+    nextStep = { ask: e.ask, actions: e.actions }
+    return next(e)
   })
 
   on('tool.call', { tool: 'ExitPlanMode' }, async ($, e: any, next) => {

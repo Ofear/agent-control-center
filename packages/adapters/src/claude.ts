@@ -3,16 +3,18 @@ import { existsSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { promisify } from 'node:util'
-import { oneLine, ownWords, shorten, type AgentEvent, type Capabilities, type Health } from '@acc/core'
-import { DesktopList, findDesktopEngine, type DesktopSession } from './desktop'
+import { oneLine, ownWords, readNextStep, shorten, type AgentEvent, type Capabilities, type Health, type NextStep } from '@acc/core'
+import { desktopFolderOf, DesktopList, findDesktopEngine, isSpareFolder, programPathsOf, type DesktopSession } from './desktop'
 import { listChats, readMessages, type Message } from './transcripts'
 import type { AgentAdapter, OpenResult, SessionSnapshot, TranscriptLine } from './types'
 
 const run = promisify(execFile)
-type LiveRow = { sessionId?: string; cwd: string; name?: string; status?: 'busy' | 'waiting' | 'idle'; waitingFor?: string; startedAt: number }
+type LiveRow = { pid?: number; sessionId?: string; cwd: string; name?: string; status?: 'busy' | 'waiting' | 'idle'; waitingFor?: string; startedAt: number }
 type Block = { type: string; text?: string; id?: string; name?: string; input?: any; tool_use_id?: string; is_error?: boolean }
 
 const desktopIdPattern = /^local_[0-9a-f-]{36}$/
+/** Without the list of Claude Desktop nothing tells which chats are archived, so only new ones are listed. */
+const recentDays = 7
 const uuidPattern = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 /** The `claude` program can be outside of PATH when the dashboard starts from a shortcut. Without it, the copy inside Claude Desktop does the same work. */
@@ -38,6 +40,8 @@ export class ClaudeAdapter implements AgentAdapter {
   private commandError = 'Not checked yet'
   private historyError = 'Not checked yet'
   private desktopCount = 0
+  private readonly askedPids = new Set<number>()
+  private triesLeft = 3
 
   constructor(private readonly hostId: string, private readonly command = findClaude, private readonly desktop = new DesktopList()) {}
 
@@ -45,7 +49,7 @@ export class ClaudeAdapter implements AgentAdapter {
     return [
       { id: 'claude-command', label: 'Live session list', ok: !this.commandError, detail: this.commandError || 'claude agents --json works' },
       { id: 'claude-history', label: 'Old sessions', ok: !this.historyError, detail: this.historyError || 'The chat files on this computer are read' },
-      { id: 'claude-desktop', label: 'Claude Desktop list', ok: this.desktopCount > 0, detail: this.desktopCount ? `${this.desktopCount} sessions, with the same names as in Claude Desktop` : 'Not found. All sessions are shown.' },
+      { id: 'claude-desktop', label: 'Claude Desktop list', ok: this.desktopCount > 0, detail: this.desktopCount ? `${this.desktopCount} sessions, with the same names as in Claude Desktop` : `${this.desktop.base ? `No chats in ${this.desktop.base}` : 'Not found'}. Archived chats cannot be told apart, so only the last ${recentDays} days are listed.` },
     ]
   }
 
@@ -57,11 +61,13 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 
   async discover(): Promise<SessionSnapshot[]> {
-    const [live, history, desktop] = await Promise.all([this.readLive(), this.readHistory(), this.desktop.read()])
+    const [live, history] = await Promise.all([this.readLive(), this.readHistory()])
+    await this.learnDesktopFolder(live)
+    const desktop = await this.desktop.read()
     this.desktopCount = new Set([...desktop.values()].map(session => session.desktopId)).size
-    const found = new Map(history.map(snapshot => [snapshot.nativeId, snapshot]))
+    const found = new Map(history.filter(snapshot => !isSpareFolder(snapshot.cwd)).map(snapshot => [snapshot.nativeId, snapshot]))
     for (const row of live) {
-      if (!row.sessionId) continue
+      if (!row.sessionId || isSpareFolder(row.cwd)) continue
       const old = found.get(row.sessionId)
       found.set(row.sessionId, {
         nativeId: row.sessionId, hostId: this.hostId, title: row.name ?? old?.title ?? 'Untitled session', cwd: row.cwd, branch: old?.branch ?? '',
@@ -70,7 +76,17 @@ export class ClaudeAdapter implements AgentAdapter {
       })
     }
     for (const [id, own] of desktop) if (own.isListed && own.cwd && !found.has(id)) found.set(id, this.withoutText(id, own))
-    return desktop.size ? [...found.values()].map(snapshot => asInDesktop(snapshot, desktop.get(snapshot.nativeId))) : [...found.values()].map(snapshot => ({ ...snapshot, isListed: snapshot.surface !== 'sdk' }))
+    return desktop.size ? [...found.values()].map(snapshot => asInDesktop(snapshot, desktop.get(snapshot.nativeId))) : [...found.values()].map(snapshot => ({ ...snapshot, isListed: snapshot.surface !== 'sdk' && (snapshot.live !== null || Date.now() - snapshot.updatedAt < recentDays * 86_400_000) }))
+  }
+
+  /** Each running program is asked only one time, or again when there was no answer. A computer that never answers must not make each look slow. */
+  private async learnDesktopFolder(live: LiveRow[]) {
+    const pids = live.flatMap(row => (row.pid && !this.askedPids.has(row.pid) ? [row.pid] : []))
+    if (!pids.length || !this.triesLeft) return
+    const paths = await programPathsOf(pids)
+    if (!paths) { this.triesLeft -= 1; return }
+    for (const pid of pids) this.askedPids.add(pid)
+    for (const path of paths) this.desktop.learn(desktopFolderOf(path))
   }
 
   /** Claude Desktop still lists this session, but Claude Code has no text of it any more. */
@@ -143,6 +159,16 @@ function asInDesktop(snapshot: SessionSnapshot, own: DesktopSession | undefined)
 /** Claude Code also writes its own notes as user messages. */
 const notTyped = /^(<(task-notification|system-reminder|local-command|command-|bash-|teammate-message|ci-monitor-event|side-sessions-event)|\[Request interrupted|\[SYSTEM NOTIFICATION|\/[a-z][\w:-]*(\s|$)|Stop hook|This session is being continued|Caveat:|Tool loaded)/
 
+/** Claude Desktop lets Claude fill a "next step" box with this tool: one question, and short answers for its buttons. */
+const nextStepTool = 'mcp__ccd_turn__wrap_up'
+/** These notes also start a new turn, so a box from before them is old. */
+const startsTurn = /^(<(task-notification|teammate-message|ci-monitor-event|side-sessions-event)|\[SYSTEM NOTIFICATION)/
+function nextStepOf(messages: Message[]): NextStep | undefined {
+  const isStart = (text: string) => text !== '' && (startsTurn.test(text) || !notTyped.test(text))
+  const start = messages.findLastIndex(message => message.type === 'user' && isStart(ownWords(textOf(message))))
+  return readNextStep(messages.slice(start + 1).flatMap(blocksOf).findLast(block => block.name === nextStepTool)?.input)
+}
+
 /** Turns the newest messages of a transcript into the same events that the mod sends. */
 export function eventsFrom(messages: Message[], nativeId: string, live: SessionSnapshot['live']): AgentEvent[] {
   const last = messages.at(-1)
@@ -165,7 +191,7 @@ export function eventsFrom(messages: Message[], nativeId: string, live: SessionS
   }
   const question = messages.flatMap(message => blocksOf(message).map(block => ({ block, at: timeOf(message) }))).findLast(({ block }) => block.name === 'AskUserQuestion' && !answered.has(block.id))
   if (live?.status === 'waiting' && question) add('question.asked', question.block.id!, question.at, { requestId: question.block.id, questions: question.block.input.questions.map((item: object) => ({ header: '', multiSelect: false, options: [], ...item })) })
-  else if (live?.status !== 'busy' && last.type === 'assistant' && textOf(last)) add('turn.completed', last.uuid, timeOf(last), { turnId: last.uuid, answer: textOf(last).slice(0, 20_000), reason: 'answer' })
+  else if (live?.status !== 'busy' && last.type === 'assistant' && textOf(last)) add('turn.completed', last.uuid, timeOf(last), { turnId: last.uuid, answer: textOf(last).slice(0, 20_000), reason: 'answer', nextStep: nextStepOf(messages) })
   return events
 }
 

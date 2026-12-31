@@ -66,16 +66,23 @@ function inOrder(clusters: Cluster[]): Cluster[] {
   return clusters.sort((a, b) => order.get(a.id)! - order.get(b.id)!)
 }
 
-function buildNodes({ app, shown, queue }: Omit<Props, 'selected' | 'onSelect' | 'isNarrow'>, now: number, onMode: (id: string, mode: ClusterMode) => void): Node[] {
+type MapInput = Omit<Props, 'selected' | 'onSelect' | 'isNarrow'> & { showsOld: boolean }
+/** Groups where nothing runs or waits are hidden until the user asks, or until a filter finds a chat in them. */
+function buildNodes({ app, shown, queue, showsOld }: MapInput, now: number, onMode: (id: string, mode: ClusterMode) => void): { nodes: Node[]; oldGroups: number } {
   const waiting = new Map<string, Queued[]>()
   for (const item of queue) waiting.set(item.card.sessionId, [...(waiting.get(item.card.sessionId) ?? []), item])
   const modes = (app.layout['map:modes'] ?? {}) as Record<string, ClusterMode>
   const moved = (app.layout['map:places'] ?? {}) as Record<string, { x: number; y: number }>
   const clusters = clustersOf(app.sessions.values())
+  const isFiltered = shown.size < app.sessions.size
+  let oldGroups = 0
   const nodes: Node[] = []
   const bottoms = Array.from({ length: columns }, () => 0)
   for (const cluster of clusters) {
     const active = cluster.sessions.filter(session => session.connection === 'live' || waiting.has(session.id) || session.pinned)
+    const isOld = !active.length
+    if (isOld) oldGroups += 1
+    if (isOld && !showsOld && !(isFiltered && cluster.sessions.some(session => shown.has(session.id)))) continue
     const mode = modes[cluster.id] ?? (active.length ? 'active' : 'closed')
     const visible = mode === 'closed' ? [] : mode === 'all' ? cluster.sessions : active
     const rows = Math.ceil(visible.length / perRow)
@@ -94,7 +101,7 @@ function buildNodes({ app, shown, queue }: Omit<Props, 'selected' | 'onSelect' |
       nodes.push({ id: session.id, type: 'session', parentId: cluster.id, extent: 'parent', draggable: false, width: card.width, height: card.height, position: { x: card.gap + (place % perRow) * (card.width + card.gap), y: headHeight + Math.floor(place / perRow) * (card.height + card.gap) }, data: { session, age: formatAge(now - session.lastEventAt), kind: own[0] ? markOf(own[0].card).label : '', waiting: own.length, isAsking: own.some(item => isAsk(item.card)), isDanger: own.some(item => markOf(item.card).tone === 'danger'), dim: !shown.has(session.id), parts } satisfies SessionData })
     })
   }
-  return nodes
+  return { nodes, oldGroups }
 }
 
 function countStates(sessions: SessionView[]) {
@@ -108,7 +115,8 @@ const zoomLevel = (zoom: number) => (zoom < 0.55 ? 'far' : zoom > 1.05 ? 'near' 
 function Canvas({ app, shown, queue, selected, isNarrow, onSelect }: Props) {
   const now = useNow(30_000)
   const setMode = useCallback((id: string, mode: ClusterMode) => saveLayout('map:modes', { ...app.layout['map:modes'], [id]: mode }), [app.layout])
-  const built = useMemo(() => buildNodes({ app, shown, queue }, now, setMode), [app.sessions, app.maps, app.layout, shown, queue, now, setMode])
+  const [showsOld, setShowsOld] = useState(false)
+  const { nodes: built, oldGroups } = useMemo(() => buildNodes({ app, shown, queue, showsOld }, now, setMode), [app.sessions, app.maps, app.layout, shown, queue, now, setMode, showsOld])
   const [nodes, setNodes] = useState<Node[]>(built)
   useEffect(() => setNodes(built.map(node => (node.id === selected ? { ...node, selected: true } : node))), [built, selected])
   const onNodesChange: OnNodesChange = useCallback(changes => setNodes(current => changes.applyTo(current)), [])
@@ -129,7 +137,10 @@ function Canvas({ app, shown, queue, selected, isNarrow, onSelect }: Props) {
         {!isNarrow && <MiniMap pannable zoomable style={{ width: 150, height: 110 }} nodeColor={node => (node.type === 'cluster' ? 'var(--line)' : (node.data as SessionData).isDanger ? 'var(--danger)' : (node.data as SessionData).isAsking ? 'var(--note)' : 'var(--line-2)')} />}
       </ReactFlow>
       {!shown.size && <div className="empty over"><h2>No chat fits the filters</h2></div>}
-      {app.layout['map:places'] && <button className="button reset" onClick={() => saveLayout('map:places', null)}>Put groups back in order</button>}
+      <div className="map-tools">
+      {oldGroups > 0 && <button className="button" aria-pressed={showsOld} onClick={() => setShowsOld(!showsOld)}>{showsOld ? 'Hide' : 'Show'} {oldGroups} {oldGroups === 1 ? 'group' : 'groups'} where nothing runs</button>}
+      {app.layout['map:places'] && <button className="button" onClick={() => saveLayout('map:places', null)}>Put groups back in order</button>}
+      </div>
     </div>
   )
 }
