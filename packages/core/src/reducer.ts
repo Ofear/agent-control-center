@@ -5,7 +5,7 @@ const noCapabilities: Capabilities = { read: false, live: false, open: false, re
 
 export function newSession(fields: Pick<Session, 'id' | 'provider' | 'hostId' | 'nativeId'> & Partial<Session>): Session {
   return {
-    surface: 'unknown', desktopId: null, title: 'Untitled session', titleOverride: null, goal: '', cwd: '', root: '', projectId: '',
+    surface: 'unknown', desktopId: null, parentId: null, title: 'Untitled session', titleOverride: null, goal: '', cwd: '', root: '', projectId: '',
     feature: 'General', featureOverride: null, branch: '', tags: [], pinned: false, isListed: true, execution: 'discovered', executionAt: 0,
     waitingFor: null, connection: 'historical', startedAt: 0, lastEventAt: 0, bridgeSeenAt: null, turnId: null, turnAt: 0, latestPrompt: '',
     latestAnswer: '', plan: '', done: [], plannedPaths: [], changedPaths: {}, turnChanged: 0, capabilities: noCapabilities, aiSummary: null, pr: null, isDone: false,

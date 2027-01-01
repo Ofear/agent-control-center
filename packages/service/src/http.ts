@@ -10,7 +10,9 @@ import type { Briefings } from './briefings'
 import type { Engine, Patch } from './engine'
 import { readDiff } from './git'
 import type { PhoneNews } from './phone-news'
+import { familyFacts, pullRequestList } from './family'
 import { addStates } from './pull-requests'
+import { costView } from './usage'
 import { tabView } from './tab'
 import type { PhoneAccess, PhoneAccessState } from './tailscale'
 
@@ -39,7 +41,7 @@ const pushBody = z.object({ target: z.object({ endpoint: z.url({ protocol: /^htt
 const factsBody = z.object({ id: z.string(), withStates: z.boolean().optional() })
 const tabBody = z.object({ sessionId: z.string().min(1).max(100) })
 /** The tab inside Claude can do these things of the page. */
-const tabActions: Record<string, string> = { '/bridge/tab/answer': '/api/action', '/bridge/tab/card': '/api/card', '/bridge/tab/open': '/api/open', '/bridge/tab/facts': '/api/facts' }
+const tabActions: Record<string, string> = { '/bridge/tab/answer': '/api/action', '/bridge/tab/card': '/api/card', '/bridge/tab/open': '/api/open', '/bridge/tab/facts': '/api/facts', '/bridge/tab/family': '/api/family', '/bridge/tab/prs': '/api/prs' }
 const layoutBody = z.object({ id: z.string().max(300), value: z.unknown() })
 
 export function syncBridge({ engine, router }: Pick<AppParts, 'engine' | 'router'>, input: SyncBody) {
@@ -99,6 +101,9 @@ export function createApp(parts: AppParts): Server {
     '/api/action': ({ body }) => router.submit(need(actionBody, body)),
     '/api/open': async ({ body }) => { const session = sessionOf(need(z.object({ id: z.string() }), body).id); return engine.adapter.open(session) },
     '/api/facts': async ({ body }) => { const { id, withStates } = need(factsBody, body); const facts = await engine.adapter.facts(sessionOf(id).nativeId); return redact({ ...facts, prs: withStates && parts.mode === 'real' ? await addStates(facts.prs) : facts.prs }) },
+    '/api/family': async ({ body }) => { const { id, withStates } = need(factsBody, body); return redact(await familyFacts(engine, sessionOf(id).id, withStates === true && parts.mode === 'real')) },
+    '/api/prs': async ({ body }) => redact(await pullRequestList(engine, need(z.object({ withStates: z.boolean() }), body).withStates)),
+    '/api/costs': async ({ body }) => redact(await costView(engine, need(z.object({ days: z.union([z.literal(7), z.literal(30)]) }), body).days)),
     '/api/card': ({ body }) => { const input = need(cardBody, body); return input.do === 'brief' ? startBriefing(input.id) : changeCard(engine, input) },
     '/api/session': ({ body }) => { const { id, ...change } = need(sessionBody, body); engine.saveSession({ ...sessionOf(id), ...change }); return { ok: true } },
     '/api/scope': ({ body }) => { const input = need(scopeBody, body); const { sessionId, ...scope } = input; sessionOf(sessionId); return engine.setScope(sessionId, scope) },

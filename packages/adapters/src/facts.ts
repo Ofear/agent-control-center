@@ -1,6 +1,6 @@
 import { open, readdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { findUrls, linkKey, readLink, readPullRequestUrl, shorten, type ChatFacts, type ChatLink, type ChatPullRequest } from '@acc/core'
+import { findUrls, inGroups, linkKey, readLink, readPullRequestUrl, shorten, type ChatFacts, type ChatLink, type ChatPullRequest } from '@acc/core'
 import { costOf, plainModel, type Usage } from './prices'
 import { blockTexts, pathsOf, typedText, type Line } from './transcripts'
 
@@ -11,6 +11,8 @@ export type ReadFacts = Omit<ChatFacts, 'prs'> & { prs: Pick<ChatPullRequest, 'u
 
 const pieceSize = 4 * 1024 * 1024
 const maxMessage = 6000
+/** Some at the same time, so the program still answers the chats while it reads. */
+const chatsAtOnce = 4
 /** The first line has the id of the first message, so another file starts in another way. */
 const startSize = 512
 const newFile = (start: string): FileFacts => ({ start, readUntil: 0, answers: new Map(), turns: new Map(), lastMessage: { at: 0, text: '' }, urls: new Map() })
@@ -23,10 +25,27 @@ export class FactsReader {
 
   /** `ids`: all files of the chat, the oldest first. `since`: a copy of another chat holds its old messages again. They are not counted. */
   async read(ids: string[], since = 0): Promise<ReadFacts> {
-    const main = (await Promise.all(ids.map(pathsOf))).flat()
+    return sumUp((await Promise.all(ids.map(id => this.filesOf(id)))).flat(), since)
+  }
+
+  /** The answers of many chats. A copy of a chat holds the old answers again, so each answer counts only for the first chat in the list. */
+  async answersOf(ids: string[], since: number): Promise<{ id: string; at: number; cost: number | null }[]> {
+    const files = new Map<string, FileFacts[]>()
+    await inGroups(ids, chatsAtOnce, async id => { files.set(id, await this.filesOf(id)) })
+    const seen = new Set<string>()
+    return ids.flatMap(id => files.get(id)!.flatMap(file => [...file.answers].flatMap(([answerId, { at, cost }]) => {
+      if (at < since || seen.has(answerId)) return []
+      seen.add(answerId)
+      return [{ id, at, cost }]
+    })))
+  }
+
+  /** The file of a chat and the files of its helper agents, up to date. */
+  private async filesOf(id: string): Promise<FileFacts[]> {
+    const main = await pathsOf(id)
     const helpers = (await Promise.all(main.map(helperFiles))).flat()
     await Promise.all([...main.map(path => this.update(path, false)), ...helpers.map(path => this.update(path, true))])
-    return sumUp([...main, ...helpers].map(path => this.files.get(path)!), since)
+    return [...main, ...helpers].map(path => this.files.get(path)!)
   }
 
   private update(path: string, isHelper: boolean): Promise<void> {

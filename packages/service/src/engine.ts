@@ -262,6 +262,7 @@ export class Engine extends EventEmitter {
   private mergeSnapshot(session: Session, snapshot: SessionSnapshot): Session | null {
     const next = { ...session, title: redact(snapshot.title) || session.title, goal: redact(ownWords(snapshot.goal)) || session.goal, branch: (snapshot.live && this.lastStates.get(session.root)?.branch) || snapshot.branch || session.branch, lastEventAt: this.lastEventOf(session, snapshot), isListed: this.isInList(session, snapshot) }
     if (snapshot.desktopId) Object.assign(next, { desktopId: snapshot.desktopId, surface: 'desktop' })
+    if (snapshot.parentId !== undefined) next.parentId = snapshot.parentId === null ? null : this.idOf(snapshot.parentId)
     if (!this.isBridgeLive(session) && snapshot.live && this.adapter.provider === 'claude') {
       next.execution = snapshot.live.status === 'busy' ? 'running' : snapshot.live.status === 'waiting' ? 'blocked' : 'idle'
       next.waitingFor = snapshot.live.waitingFor ?? null

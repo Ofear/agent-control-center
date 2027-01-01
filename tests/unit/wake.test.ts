@@ -174,7 +174,7 @@ describe('several answers', () => {
     const { opened, send, sync, router } = await makeTwoSleepers()
     send('a', 'b')
     sync('a', { desktopId: desktopId(1), bootId: 7 })
-    sync('a', { bootId: 7, received: ['message-a'], turnId: 't5', events: [event('a', 'turn.started', { turnId: 't5', text: 'My own words' })], results: [{ id: 'message-a', ok: true, error: '' }] })
+    sync('a', { bootId: 7, received: ['message-a'], turnId: 't5', events: [event('a', 'turn.started', { turnId: 't5', text: 'My own words' }, Date.now() + 2)], results: [{ id: 'message-a', ok: true, error: '' }] })
     router.checkTimeouts(Date.now() + 1000)
     sync('a', { bootId: 7, received: ['message-a'], turnId: 't6', events: [event('a', 'turn.started', { turnId: 't6', text: 'Go on, a' }, Date.now() + 5)] })
     expect(router.actions.get('message-a')!.status).toBe('resolved')

@@ -100,7 +100,7 @@ export class ActionRouter {
 
   private hasNewTurn(action: Action): boolean {
     const session = this.engine.sessions.get(action.sessionId)
-    return !session || session.turnAt >= action.createdAt
+    return !session || session.turnAt > action.createdAt
   }
 
   /** A command such as "/compact" starts no turn, so it is done when Claude took it. */

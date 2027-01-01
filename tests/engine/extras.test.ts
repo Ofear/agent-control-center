@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { readPullRequest } from '../../packages/service/src/git'
 import { startFakeModel } from './fake-model'
-import { makeFolders, Service, startClaude, until, type Folders } from './world'
+import { freePort, makeFolders, Service, startClaude, until, type Folders } from './world'
 
 let model: Awaited<ReturnType<typeof startFakeModel>>
 let folders: Folders
@@ -11,7 +11,7 @@ let service: Service
 beforeAll(async () => {
   model = await startFakeModel()
   folders = makeFolders()
-  service = new Service(folders, 4960 + Math.floor(Math.random() * 30), { ANTHROPIC_BASE_URL: model.url, ANTHROPIC_AUTH_TOKEN: 'test-only' })
+  service = new Service(folders, await freePort(), { ANTHROPIC_BASE_URL: model.url, ANTHROPIC_AUTH_TOKEN: 'test-only' })
   await service.start()
   // No folder is picked here: the first start must show every session.
 })

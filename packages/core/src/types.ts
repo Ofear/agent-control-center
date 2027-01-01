@@ -88,6 +88,8 @@ export type Session = {
   nativeId: string
   surface: Surface
   desktopId: string | null
+  /** The chat that started this one. Null for a chat that stands alone. */
+  parentId: string | null
   title: string
   titleOverride: string | null
   goal: string
@@ -130,7 +132,16 @@ export type Session = {
 export type PullRequest = { number: number; url: string; state: string; ready: boolean; note: string }
 
 /** A pull request that belongs to a chat, or that the chat only talks about. */
-export type ChatPullRequest = { url: string; repo: string; number: number; title: string; state: 'open' | 'draft' | 'merged' | 'closed' | 'unknown'; note: string; isOwn: boolean }
+export type ChatPullRequest = { url: string; repo: string; number: number; title: string; state: 'open' | 'draft' | 'merged' | 'closed' | 'unknown'; note: string; isOwn: boolean; step?: PullRequestStep; isMine?: boolean; /** The name of the chat below that has it. */ from?: string }
+/** What an open pull request needs next. Known only after GitHub answered. */
+export type PullRequestStep = 'merge' | 'fix' | 'wait' | 'draft'
+export type OpenPullRequest = { pr: ChatPullRequest; chats: { id: string; name: string; at: number }[] }
+/** `unanswered`: GitHub gave no state for so many of them. */
+export type PullRequestList = { count: number; unanswered: number; groups: { title: string; items: OpenPullRequest[] }[] }
+/** A chat together with all chats below it. */
+export type FamilyFacts = { chats: number; cost: number; isCostPartial: boolean; tokens: { total: number; written: number }; prs: ChatPullRequest[] }
+export type CostLine = { id: string; name: string; cost: number; chats: number }
+export type CostView = { days: { day: string; cost: number }[]; total: number; isPartial: boolean; projects: CostLine[]; families: CostLine[] }
 export type ChatLink = { url: string; kind: string; label: string }
 /** Numbers and links of one chat, from its own files. */
 export type ChatFacts = {

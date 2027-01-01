@@ -352,6 +352,52 @@ test('a card shows the goal, the last message of the user, the numbers, the pull
   await expect(sheet.locator('.said').first()).toContainText('keep the old address of the page')
 })
 
+test('families: a chat shows who started it and what it started, and the lists put children below', async ({ page }) => {
+  await view(page, 'All chats')
+  const rows = page.locator('tr[data-session]')
+  await expect(page.locator('tr[data-session="example-0000"]')).toBeAttached()
+  const order = await rows.evaluateAll(items => items.map(item => item.getAttribute('data-session')))
+  const at = order.indexOf('example-0000')
+  expect(order.slice(at + 1, at + 4).sort()).toContain('example-0020')
+  await page.locator('tr[data-session="example-0000"]').click()
+  const family = page.locator('.sheet .family')
+  await expect(family.locator('li')).toHaveCount(3)
+  await expect(page.locator('.sheet')).toContainText(/All 4 chats together: [\d.]+M tokens, \$\d+/)
+  await family.locator('button').first().click()
+  await page.locator('.sheet').getByText('Started by').getByRole('button').click()
+  await expect(page.locator('.sheet .family li')).toHaveCount(3)
+})
+
+test('all open pull requests are in one list, and a chat opens from it', async ({ page }) => {
+  await view(page, 'Pull requests')
+  await expect(page.locator('.home h2')).toHaveText('12 open pull requests')
+  await expect(page.locator('.group h3').first()).toHaveText(/^Can be merged \(\d\)$/)
+  await expect(page.locator('.group h3').last()).toHaveText(/^From other people/)
+  await page.getByLabel('Search chats').fill('301')
+  await expect(page.locator('.open-prs li')).toHaveCount(1)
+  await page.locator('.pr-chats button').click()
+  await expect(page.locator('.sheet h2')).toBeVisible()
+})
+
+test('costs: 7 or 30 days, each project, and each family', async ({ page }) => {
+  await view(page, 'Costs')
+  await expect(page.locator('.home h2')).toHaveText(/^\$[\d,]+ in 7 days$/)
+  await expect(page.locator('.bars li')).toHaveCount(7)
+  await page.getByRole('button', { name: '30 days' }).click()
+  await expect(page.locator('.bars li')).toHaveCount(30)
+  await expect(page.locator('.cost-lines').first()).toContainText('clinic-app')
+  await page.locator('.bars li').last().focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(page.locator('.bars li').nth(28)).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(page.locator('.bars li').nth(28)).not.toBeFocused()
+  await page.getByLabel('Search chats').fill('infrastructure')
+  await expect(page.locator('.cost-lines').first().locator('tbody tr')).toHaveCount(1)
+  await page.getByLabel('Search chats').fill('')
+  await page.locator('.cost-lines').last().locator('button').first().click()
+  await expect(page.locator('.sheet h2')).toBeVisible()
+})
+
 test('project impact: the parts that change come first, the others are closed, and a chat opens from its part', async ({ page }) => {
   await view(page, 'Project impact')
   await expect(page.locator('.impact-list h2')).toHaveText(/parts? changes? now/)
@@ -384,7 +430,7 @@ test('the map shows groups with active chats, and the old ones after a click', a
 for (const width of [380, 700, 875, 1600]) {
   test(`nothing is cut at ${width} pixels`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
-    for (const name of ['Home', 'All chats', 'Map', 'Project impact']) {
+    for (const name of ['Home', 'All chats', 'Pull requests', 'Costs', 'Map', 'Project impact']) {
       await view(page, name)
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), name).toBeLessThanOrEqual(0)
       if (name === 'Project impact') expect(await page.locator('.impact-list').evaluate(list => list.scrollWidth - list.clientWidth)).toBeLessThanOrEqual(0)

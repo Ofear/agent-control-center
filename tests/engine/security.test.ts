@@ -4,11 +4,11 @@ import { request } from 'node:http'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { makePushKeys } from '../../packages/service/src/push'
-import { makeFolders, Service, type Folders } from './world'
+import { freePort, makeFolders, Service, type Folders } from './world'
 
 let folders: Folders
 let service: Service
-beforeAll(async () => { folders = makeFolders(); service = new Service(folders, 4850 + Math.floor(Math.random() * 100), { ACC_TAILSCALE: join(import.meta.dirname, '../fake-tailscale.mjs'), FAKE_TAILSCALE: join(folders.base, 'tailscale.json') }); await service.start() })
+beforeAll(async () => { folders = makeFolders(); service = new Service(folders, await freePort(), { ACC_TAILSCALE: join(import.meta.dirname, '../fake-tailscale.mjs'), FAKE_TAILSCALE: join(folders.base, 'tailscale.json') }); await service.start() })
 afterAll(() => service.stop())
 
 const raw = (path: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}) => new Promise<number>((resolve, reject) => {

@@ -7,8 +7,8 @@ import { promisify } from 'node:util'
 import { readPullRequestUrl, type ChatPullRequest } from '@acc/core'
 
 /** One session in the sidebar of Claude Desktop. */
-export type DesktopSession = { desktopId: string; title: string; cwd: string; startedAt: number; isListed: boolean; isPinned: boolean; at: number; needs: { action: string; detail: string } | null; taskRun?: 'newest' | 'older'; oldIds: string[]; isCurrent: boolean; isCopy: boolean; prs: ChatPullRequest[] }
-type Row = DesktopSession & { ids: string[]; taskId: string; isTaskRun: boolean }
+export type DesktopSession = { desktopId: string; title: string; cwd: string; startedAt: number; isListed: boolean; isPinned: boolean; at: number; needs: { action: string; detail: string } | null; taskRun?: 'newest' | 'older'; oldIds: string[]; /** The id that Claude Code uses for it now. */ nativeId: string; parentId: string | null; isCurrent: boolean; isCopy: boolean; prs: ChatPullRequest[] }
+type Row = DesktopSession & { parentDesktopId: string; ids: string[]; taskId: string; isTaskRun: boolean }
 
 const fileName = /^local_[0-9a-f-]{36}\.json$/
 
@@ -97,6 +97,8 @@ export class DesktopList {
     for (const file of this.rows.keys()) if (!files.includes(file)) this.rows.delete(file)
 
     const rows = withoutOldRuns([...this.rows.values()].flatMap(({ row }) => row ?? []).sort((a, b) => a.at - b.at))
+    const nativeIds = new Map(rows.map(row => [row.desktopId, row.nativeId]))
+    for (const row of rows) row.parentId = nativeIds.get(row.parentDesktopId) ?? null
     const found = new Map<string, DesktopSession>()
     for (const row of rows) for (const id of row.oldIds) found.set(id, { ...row, isCurrent: false, isListed: false, isPinned: false, needs: null })
     for (const row of rows) for (const id of row.ids) found.set(id, row)
@@ -172,10 +174,13 @@ function pullRequestsOf(data: any): ChatPullRequest[] {
   })
 }
 
+/** The same rule as in the sidebar: a chat stands below the chat that started it, until the user moves it to the top level. */
+const parentOf = (data: any): string => (data.spawnedFrom?.sideSession === true && data.lineageDetached !== true && typeof data.spawnedFrom.sessionId === 'string' ? data.spawnedFrom.sessionId : '')
+
 function rowOf(data: any): Row | null {
   if (typeof data?.sessionId !== 'string' || typeof data.cliSessionId !== 'string') return null
   return {
     desktopId: data.sessionId, title: typeof data.title === 'string' ? data.title : '', cwd: typeof data.cwd === 'string' ? data.cwd : '', startedAt: Number(data.createdAt) || 0, isListed: data.isArchived !== true, isPinned: data.isStarred === true,
-    at: Number(data.lastActivityAt) || 0, needs: needsOf(data), isCurrent: true, isCopy: typeof data.forkedFromSessionId === 'string', prs: pullRequestsOf(data), ids: [data.cliSessionId], taskId: typeof data.scheduledTaskId === 'string' ? data.scheduledTaskId : '', isTaskRun: isRunOfTask(data), oldIds: Array.isArray(data.priorCliSessionIds) ? data.priorCliSessionIds.filter((id: unknown) => typeof id === 'string' && id !== data.cliSessionId) : [],
+    at: Number(data.lastActivityAt) || 0, needs: needsOf(data), nativeId: data.cliSessionId, parentId: null, parentDesktopId: parentOf(data), isCurrent: true, isCopy: typeof data.forkedFromSessionId === 'string', prs: pullRequestsOf(data), ids: [data.cliSessionId], taskId: typeof data.scheduledTaskId === 'string' ? data.scheduledTaskId : '', isTaskRun: isRunOfTask(data), oldIds: Array.isArray(data.priorCliSessionIds) ? data.priorCliSessionIds.filter((id: unknown) => typeof id === 'string' && id !== data.cliSessionId) : [],
   }
 }

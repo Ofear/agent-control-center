@@ -9,6 +9,9 @@ export async function inGroups<T>(items: T[], size: number, job: (item: T) => Pr
 /** A chat that sleeps can take a new message after it was opened. A question or a plan ended together with its program. */
 export const canTakeAnswer = ({ capabilities }: Session, card?: AttentionItem) => capabilities.reply || (capabilities.wake === true && !card?.requestId)
 
+/** The name that the user gave, or the one from Claude. */
+export const nameOf = (session: Session) => session.titleOverride ?? session.title
+
 export const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 
 /** Claude adds hidden notes to some prompts. The user did not write them, so they are left out. */

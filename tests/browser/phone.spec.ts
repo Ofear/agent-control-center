@@ -236,7 +236,7 @@ for (const width of [320, 390]) {
       const small = await app.evaluate(() => [...document.querySelectorAll('.top button, .home button, .sheet .button, .side-top button, .panel .button')].filter(item => { const box = item.getBoundingClientRect(); return box.width > 0 && box.height < 36 && !item.classList.contains('link') }).map(item => item.textContent))
       expect(small, name).toEqual([])
     }
-    for (const name of ['All chats', 'Map', 'Project impact', 'Home']) {
+    for (const name of ['All chats', 'Pull requests', 'Costs', 'Map', 'Project impact', 'Home']) {
       await app.getByRole('button', { name, exact: true }).tap()
       await expect(app.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
       await check(name)

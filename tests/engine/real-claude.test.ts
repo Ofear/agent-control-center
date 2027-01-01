@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { findClaude } from '@acc/adapters'
 import { startFakeModel } from './fake-model'
-import { makeFolders, Service, startClaude, until, wait, type Folders } from './world'
+import { freePort, makeFolders, Service, startClaude, until, wait, type Folders } from './world'
 
 const hasClaude = (() => { try { execFileSync(findClaude(), ['--version']); return true } catch { return false } })()
 const key = () => crypto.randomUUID()
@@ -21,7 +21,7 @@ describe.skipIf(!hasClaude)('the real Claude Code program with the real mod', ()
   beforeAll(async () => {
     model = await startFakeModel()
     folders = makeFolders()
-    service = new Service(folders, 4400 + Math.floor(Math.random() * 400))
+    service = new Service(folders, await freePort())
     await service.start()
     await service.post('/api/settings', { approvedRoots: [folders.repo] })
   })

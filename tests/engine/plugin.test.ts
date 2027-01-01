@@ -6,16 +6,17 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { findClaude } from '@acc/adapters'
 import { makePlugin } from '../../scripts/plugin.mjs'
 import { startFakeModel } from './fake-model'
-import { makeFolders, startClaude, until, type Folders } from './world'
+import { freePort, makeFolders, startClaude, until, type Folders } from './world'
 
 const root = join(import.meta.dirname, '../..')
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const hasClaude = (() => { try { execFileSync(findClaude(), ['--version']); return true } catch { return false } })()
 const repo = 'https://github.com/Ofear/agent-control-center'
 
+const port = await freePort()
+
 /** The plugin comes from a local Git repository that takes the place of GitHub. */
 describe.skipIf(!hasClaude || process.platform === 'win32')('the plugin from GitHub', () => {
-  const port = 4200 + Math.floor(Math.random() * 150)
   const address = `http://127.0.0.1:${port}`
   let folders: Folders
   let model: Awaited<ReturnType<typeof startFakeModel>>

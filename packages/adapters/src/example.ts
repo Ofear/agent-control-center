@@ -4,6 +4,8 @@ import type { AgentAdapter, OpenResult, SessionSnapshot, TranscriptLine } from '
 /** Example data only. The service uses it with `--fixtures`, in its own database, under a clear banner. */
 
 const minute = 60_000
+/** Chat 20 and 21 were started by chat 0, and chat 40 by chat 20. */
+const exampleParents: Record<number, number> = { 20: 0, 21: 0, 40: 20 }
 type Feature = { project: string; name: string; goals: string[]; files: string[] }
 
 const features: Feature[] = [
@@ -77,7 +79,7 @@ export class ExampleAdapter implements AgentAdapter {
     const updatedAt = now - Math.floor(isLive ? this.random() * 30 * minute : (1 + this.random() * 400) * 60 * minute)
     return {
       nativeId: `example-${String(index).padStart(4, '0')}`, hostId: 'example', title: index < features.length * 3 ? goal : `${goal} (${Math.floor(index / features.length)})`, cwd: `/example/${feature.project}`, branch: `feature/${feature.name.toLowerCase().replace(/ /g, '-')}`,
-      surface: index % 5 === 0 ? 'cli' : 'desktop', goal, startedAt: updatedAt - 90 * minute, updatedAt, live: isLive ? { status: 'busy' } : null, feature: index < 12 ? feature : ownFiles(feature, index), hasBridge: isLive && index % 6 !== 5, turn: 1,
+      parentId: exampleParents[index] === undefined ? null : `example-${String(exampleParents[index]).padStart(4, '0')}`, surface: index % 5 === 0 ? 'cli' : 'desktop', goal, startedAt: updatedAt - 90 * minute, updatedAt, live: isLive ? { status: 'busy' } : null, feature: index < 12 ? feature : ownFiles(feature, index), hasBridge: isLive && index % 6 !== 5, turn: 1,
     }
   }
 
@@ -101,6 +103,17 @@ export class ExampleAdapter implements AgentAdapter {
       prs: [pr(200 + size, 'open', '1 check failed'), pr(180 + size, 'draft', ''), pr(120 + size, 'merged', ''), pr(90 + size, 'merged', '', false)],
       links: [{ url: `https://example.atlassian.net/browse/DEMO-${100 + size}`, kind: 'Issue', label: `DEMO-${100 + size}` }, { url: 'https://example.slack.com/archives/C000/p1798700000000000', kind: 'Slack', label: 'Message of 31 Dec 09:33' }],
     }
+  }
+  pullRequests(): { nativeId: string; pr: ChatPullRequest }[] {
+    const steps = [['fix', 'open', 'checks failed'], ['merge', 'open', 'checks passed, approved'], ['wait', 'open', 'needs a review'], ['draft', 'draft', 'checks passed']] as const
+    return this.sessions.slice(0, 12).map((session, index) => {
+      const [step, state, note] = steps[index % steps.length]!
+      return { nativeId: session.nativeId, pr: { url: `https://github.com/example/${session.feature.project}/pull/${300 + index}`, repo: `example/${session.feature.project}`, number: 300 + index, title: session.goal, state, note, step, isOwn: true, isMine: index % 6 !== 5 } }
+    })
+  }
+  async costs(since: number) {
+    const days = Math.ceil((Date.now() - since) / 86_400_000)
+    return this.sessions.slice(0, 60).flatMap((session, index) => Array.from({ length: days }, (_, day) => ({ nativeId: session.nativeId, at: Date.now() - day * 86_400_000, cost: ((index * 7 + day * 5) % 11) * 0.31 })))
   }
   /** The example never asks a real model. */
   askModel = async (_task: string, _schema: object, data: unknown) => {

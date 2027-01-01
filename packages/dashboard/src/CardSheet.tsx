@@ -4,6 +4,7 @@ import type { SessionView } from '@acc/service/src/engine'
 import type { SubmitResult } from '@acc/service/src/actions'
 import { ChatNumbers, useFacts } from './ChatNumbers'
 import { Details } from './Details'
+import { ChatsBelow, StartedBy, useFamily } from './Family'
 import { useDraft } from './drafts'
 import { sameQuestions } from './filters'
 import { branchText, cardStates, goalText, markOf, nameOf, placeText, stateOf } from './labels'
@@ -12,7 +13,7 @@ import { isPhone, isTouch, openWord } from './device'
 import { post, type AppState } from './store'
 import { Age, Mark, Problem, Section } from './ui'
 
-type Props = { card: AttentionItem; app: AppState; onNext: () => void; onPutAway: (what: 'snooze' | 'done') => void; onOpenSession: (id: string) => void; onShowMap: () => void; onSettings: () => void }
+type Props = { card: AttentionItem; app: AppState; asking: Set<string>; onNext: () => void; onPutAway: (what: 'snooze' | 'done') => void; onOpenSession: (id: string) => void; onShowMap: () => void; onSettings: () => void }
 type Reply = { optionId?: string; text?: string; answers?: Record<string, string> }
 
 const investigate = 'Before I decide: look into this and give me the facts for each choice, with files as proof. Change nothing yet.'
@@ -20,7 +21,7 @@ const investigate = 'Before I decide: look into this and give me the facts for e
 const repeats = ['Question from Claude', 'Plan from Claude', 'State from Claude', 'Last message']
 const isClosed = (card: AttentionItem) => ['resolved', 'obsolete'].includes(card.state)
 
-export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowMap, onSettings }: Props) {
+export function CardSheet({ card, app, asking, onNext, onPutAway, onOpenSession, onShowMap, onSettings }: Props) {
   const session = app.sessions.get(card.sessionId)
   const [problem, setProblem] = useState('')
   const [confirming, setConfirming] = useState<string | null>(null)
@@ -33,6 +34,7 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   useEffect(() => setConfirming(null), [card.revision])
   const factsState = useFacts(session)
+  const family = useFamily(session, app)
   const [showOwnMessage, setShowOwnMessage] = useState(false)
   if (!session) return null
 
@@ -76,6 +78,7 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
       {goal && <p className="goal" dir="auto"><b>Goal:</b> {goal}</p>}
       <h2 dir="auto">{card.title}</h2>
       <p className="where"><button className="link" onClick={() => onOpenSession(session.id)}>{nameOf(session)}</button>{placeText(session, app.maps) && ` · ${placeText(session, app.maps)}`}{branchText(session) && <> · <code>{branchText(session)}</code></>}</p>
+      <StartedBy session={session} app={app} onOpen={onOpenSession} />
       {card.scopeNote && <p><b>{card.scopeNote}</b></p>}
       {!['new', 'presented'].includes(card.state) && !isDueAgain && <p className={`status ${card.state}`} role="status"><b>{cardStates[card.state]}</b> {card.stateNote}</p>}
 
@@ -107,7 +110,8 @@ export function CardSheet({ card, app, onNext, onPutAway, onOpenSession, onShowM
       </div>}
       {isClosed(card) && <button className="button" onClick={onNext}>Next open point</button>}
 
-      <ChatNumbers {...factsState} />
+      <ChatsBelow session={session} app={app} asking={asking} family={family} onOpen={onOpenSession} />
+      <ChatNumbers {...factsState} family={family} />
       <ImpactSummary session={session} app={app} onShowMap={onShowMap} />
       <Progress session={session} />
       {session.goal && <Section title="Your first message"><LongText text={session.goal} lines={4} /></Section>}

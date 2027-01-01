@@ -415,3 +415,81 @@ test('short numbers and the cost read well', () => {
   expect([12, 950, 4200, 999_400, 999_700, 278_400_000, 999_600_000].map(shortNumber)).toEqual(['12', '950', '4.2K', '999K', '1M', '278M', '1B'])
   expect([{ cost: 0, isCostPartial: true }, { cost: 0.001, isCostPartial: false }, { cost: 4.5, isCostPartial: false }, { cost: 130.9, isCostPartial: true }].map(costText)).toEqual(['cost not known', 'less than $0.01 at API prices', 'about $4.50 at API prices', 'more than $131 at API prices'])
 })
+
+test('a card shows who started the chat, and its own chats with their sum', async ($, on) => {
+  const below = [chat('k1', { level: 0, tone: 'ask' }), chat('k2', { level: 1 })]
+  const family = { chats: 4, cost: 212.4, isCostPartial: false, tokens: { total: 560_000_000 }, prs: [pr(1), pr(7, { from: 'Chat k2' })] }
+  const { seen, clock } = makeWorld(on, { view: world([card('a', { startedBy: { id: 'boss', name: 'The boss' }, below, hiddenBelow: 1, family: 'started by The boss · 2 chats below, 1 waits' })]), facts: numbers({ prs: [pr(1)] }), reply: (path: string) => (path === '/bridge/tab/family' ? family : { ok: true }) })
+  await start($)
+  const ui = await $.ui.mount(pane())
+  await clock.advance(100)
+  expect(await ui.find({ type: 'Text', text: 'Shop · started by The boss · 2 chats below, 1 waits' })).toBeDefined()
+  await ui.press({ key: 'card-a' })
+  await clock.advance(100)
+  expect(await ui.find({ type: 'Text', text: '3 chats started from here' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'All 4 chats together: 560M tokens · about $212 at API prices · 1 of them archived' })).toBeDefined()
+  expect(await ui.find({ type: 'Link', text: /shop #7/ })).toBeDefined()
+  await ui.press({ key: 'parent' })
+  expect(seen.calls.at(-1)).toEqual({ path: '/bridge/tab/open', body: { id: 'boss' } })
+})
+
+test('the list of all open pull requests starts with what the user can do', async ($, on) => {
+  const item = (number: number, more = {}) => ({ pr: pr(number, more), chats: [{ id: `c${number}`, name: `Chat of ${number}` }] })
+  const list = { count: 3, unanswered: 1, groups: [{ title: 'Can be merged', items: [item(2)] }, { title: 'State not known', items: [item(1), item(3)] }] }
+  const { seen, clock } = makeWorld(on, { view: { ...world([card('a')]), prs: 4 }, reply: (path: string) => (path === '/bridge/tab/prs' ? list : { ok: true }) })
+  await start($)
+  const ui = await $.ui.mount(pane())
+  await clock.advance(100)
+  await ui.press({ key: 'prs' })
+  await clock.advance(100)
+  expect(seen.calls.filter(call => call.path === '/bridge/tab/prs').map(call => call.body.withStates)).toEqual([false, true])
+  for (const text of ['3 open pull requests', 'Can be merged (1)', 'State not known (2)', 'GitHub gave no state for 1 of them. Your login may not see these repositories.']) expect(await ui.find({ type: 'Text', text })).toBeDefined()
+  await ui.press({ key: 'pr-chat-https://github.com/acme/shop/pull/2' })
+  expect(seen.calls.at(-1)).toEqual({ path: '/bridge/tab/open', body: { id: 'c2' } })
+  await ui.press({ key: 'back' })
+  expect(await ui.find({ type: 'Button', key: 'card-a' })).toBeDefined()
+})
+
+test('a list that cannot be read is not an empty list', async ($, on) => {
+  const { clock } = makeWorld(on, { view: { ...world([card('a')]), prs: 4 }, reply: (path: string) => { if (path === '/bridge/tab/prs') throw new Error('broken'); return { ok: true } } })
+  await start($)
+  const ui = await $.ui.mount(pane())
+  await clock.advance(100)
+  await ui.press({ key: 'prs' })
+  await clock.advance(100)
+  expect(await ui.find({ type: 'Text', text: 'The list could not be read.' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^0 open/ })).toBeUndefined()
+})
+
+test('a slow list does not touch another card, and the user can come back to it', async ($, on) => {
+  const waiting: (() => void)[] = []
+  const list = { count: 0, unanswered: 0, groups: [] }
+  const { clock } = makeWorld(on, { view: { ...world([card('a')]), prs: 4 }, reply: (path: string) => (path === '/bridge/tab/prs' ? new Promise(resolve => waiting.push(() => resolve(list))) : path === '/bridge/tab/answer' ? { ok: false, code: 'stale', message: 'This question changed.' } : { ok: true }) })
+  await start($)
+  const ui = await $.ui.mount(pane())
+  await clock.advance(100)
+  await ui.press({ key: 'prs' })
+  await ui.press({ key: 'back' })
+  await ui.press({ key: 'prs' })
+  waiting[0]!()
+  await clock.advance(100)
+  expect(await ui.find({ type: 'Text', text: /gave no answer|could not be read/ })).toBeUndefined()
+  await ui.press({ key: 'back' })
+  await ui.press({ key: 'card-a' })
+  await ui.press({ key: 'a:q0' })
+  await clock.advance(100)
+  for (const go of waiting) go()
+  await clock.advance(100)
+  expect(await ui.find({ type: 'Text', text: 'This question changed.' })).toBeDefined()
+})
+
+test('the sum of a family is there also when all its chats are archived', async ($, on) => {
+  const family = { chats: 3, cost: 20, isCostPartial: false, tokens: { total: 1_000_000 }, prs: [] }
+  const { clock } = makeWorld(on, { view: world([card('a', { below: [], hiddenBelow: 2 })]), reply: (path: string) => (path === '/bridge/tab/family' ? family : { ok: true }) })
+  await start($)
+  const ui = await $.ui.mount(pane())
+  await clock.advance(100)
+  await ui.press({ key: 'card-a' })
+  await clock.advance(100)
+  expect(await ui.find({ type: 'Text', text: 'All 3 chats together: 1M tokens · about $20 at API prices · 2 of them archived' })).toBeDefined()
+})

@@ -1,4 +1,4 @@
-import type { ActionPayload, AgentEvent, Capabilities, ChatFacts, Health, Surface } from '@acc/core'
+import type { ActionPayload, AgentEvent, Capabilities, ChatFacts, ChatPullRequest, Health, Surface } from '@acc/core'
 
 export type SessionSnapshot = {
   nativeId: string
@@ -11,6 +11,8 @@ export type SessionSnapshot = {
   startedAt: number
   updatedAt: number
   desktopId?: string
+  /** The `nativeId` of the chat that started this one. */
+  parentId?: string | null
   /** False for archived sessions and old terminal sessions: Claude Desktop does not list them. */
   isListed?: boolean
   isPinned?: boolean
@@ -37,5 +39,9 @@ export interface AgentAdapter {
   transcript(nativeId: string, cwd: string): Promise<TranscriptLine[]>
   /** What the chat used, and its pull requests and links. */
   facts(nativeId: string): Promise<ChatFacts>
+  /** All known pull requests of all chats. It reads no files. */
+  pullRequests(): { nativeId: string; pr: ChatPullRequest }[]
+  /** Each answer of a model since this time. The cost is null for a model without a known price. */
+  costs(since: number): Promise<{ nativeId: string; at: number; cost: number | null }[]>
   open(session: { nativeId: string; desktopId: string | null }): Promise<OpenResult>
 }

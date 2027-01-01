@@ -1,4 +1,4 @@
-import type { AgentEvent, EventKind } from '@acc/core'
+import type { AgentEvent, ChatPullRequest, EventKind } from '@acc/core'
 import type { AgentAdapter, SessionSnapshot } from '@acc/adapters'
 import { ActionRouter, Database, Engine } from '@acc/service'
 import { syncBridge, type SyncBody } from '../packages/service/src/http'
@@ -12,6 +12,8 @@ export class FakeAdapter implements AgentAdapter {
   async readEvents() { return this.events }
   async transcript() { return [] }
   async facts() { return { startedAt: 1, turns: 0, lastMessage: '', models: [], tokens: { total: 0, written: 0, fresh: 0, reread: 0 }, cost: 0, isCostPartial: false, prs: [], links: [] } }
+  pullRequests(): { nativeId: string; pr: ChatPullRequest }[] { return [] }
+  async costs(): Promise<{ nativeId: string; at: number; cost: number | null }[]> { return [] }
   async open() { return { ok: true, detail: '' } }
 }
 

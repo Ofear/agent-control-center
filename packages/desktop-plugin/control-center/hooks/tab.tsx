@@ -1,11 +1,14 @@
 type Choice = { id: string; label: string; text: string; isBest: boolean }
 type Briefing = { about: string; done: string[]; wants: string }
-type Card = { id: string; sessionId: string; revision: number; name: string; goal: string; title: string; text: string; age: string; foot: string; isDanger: boolean; note: string; briefing: Briefing | null; isBriefing: boolean; isOwn: boolean; canReply: boolean; canOpen: boolean; choices: Choice[] }
-type PullRequest = { url: string; repo: string; number: number; title: string; state: 'open' | 'draft' | 'merged' | 'closed' | 'unknown'; note: string; isOwn: boolean }
+type Card = { id: string; sessionId: string; revision: number; name: string; goal: string; title: string; text: string; age: string; foot: string; isDanger: boolean; note: string; briefing: Briefing | null; isBriefing: boolean; isOwn: boolean; canReply: boolean; canOpen: boolean; choices: Choice[]; startedBy?: { id: string; name: string } | null; below?: Chat[]; hiddenBelow?: number; family?: string }
+type PullRequest = { url: string; repo: string; number: number; title: string; state: 'open' | 'draft' | 'merged' | 'closed' | 'unknown'; note: string; isOwn: boolean; step?: 'merge' | 'fix' | 'wait' | 'draft'; isMine?: boolean; from?: string }
+type Family = { chats: number; cost: number; isCostPartial: boolean; tokens: { total: number }; prs: PullRequest[] }
+type PullRequestList = { count: number; unanswered: number; groups: { title: string; items: { pr: PullRequest; chats: { id: string; name: string }[] }[] }[] }
+type PrsView = { list: PullRequestList | null; isAsking: boolean; problem: string }
 type Facts = { turns: number; lastMessage: string; models: string[]; tokens: { total: number; written: number }; cost: number; isCostPartial: boolean; prs: PullRequest[]; links: { url: string; kind: string; label: string }[] }
 type Limit = { kind: string; percentUsed: number }
-type Chat = { id: string; name: string; note: string; place: string; age: string; tone: 'run' | 'ask' | 'review' | 'calm'; isOwn: boolean; canOpen: boolean }
-type View = { asks: Card[]; looks: Card[]; recent: Chat[]; running: number; chats: number; isReading?: boolean }
+type Chat = { id: string; name: string; note: string; place: string; age: string; tone: 'run' | 'ask' | 'review' | 'calm'; isOwn: boolean; canOpen: boolean; level?: number }
+type View = { asks: Card[]; looks: Card[]; recent: Chat[]; running: number; chats: number; prs?: number; isReading?: boolean }
 export type Program = { config: { url: string; token: string } | null; sessionId: string; start: () => Promise<string>; openPage: () => Promise<string> }
 
 export const tabId = 'control-center'
@@ -48,6 +51,10 @@ let showsOwnMessage = false
 /** The numbers and links of the open chat. Null while they are read. */
 let facts: Facts | null = null
 let factsProblem = ''
+/** The chat together with all chats that it started. Null without such chats, or while it is read. */
+let family: Family | null = null
+/** The list of all open pull requests. Null: it is not on the screen. */
+let prsView: PrsView | null = null
 let showsAllLinks = false
 /** How much of the plan is used. Empty without a plan. */
 let limits: Limit[] = []
@@ -119,6 +126,7 @@ async function readLimits($: any) {
 /** Reads the numbers of the open chat. The user can open another card before the answer comes. */
 async function readFacts($: any, program: Program, card: Card) {
   facts = null
+  family = null
   factsProblem = ''
   showsAllLinks = false
   const read = async (more = {}) => {
@@ -134,6 +142,33 @@ async function readFacts($: any, program: Program, card: Card) {
     return redraw($)
   }
   if (openCard === card.id && facts!.prs.length) await read({ withStates: true }).catch(() => {})
+  if (card.below?.length || card.hiddenBelow) await readFamily($, program, card).catch(() => {})
+}
+
+async function readFamily($: any, program: Program, card: Card) {
+  for (const withStates of [false, true]) {
+    const found = JSON.parse(await ask($, program, '/family', { id: card.sessionId, withStates }))
+    if (openCard !== card.id) return
+    family = found
+    redraw($)
+  }
+}
+
+/** First the last known states, at once. Then the states of now, from GitHub. Only the newest run counts, because the user can leave the list and come back. */
+async function readOpenPrs($: any, program: Program) {
+  const own: PrsView = { list: null, isAsking: true, problem: '' }
+  prsView = own
+  redraw($)
+  try {
+    for (const withStates of [false, true]) {
+      own.list = JSON.parse(await ask($, program, '/prs', { withStates }))
+      redraw($)
+    }
+  } catch {
+    own.problem = 'The list could not be read.'
+  }
+  own.isAsking = false
+  redraw($)
 }
 
 /** The first time the tab is on the screen, it starts the program. */
@@ -204,6 +239,7 @@ export function drawTab($: any, e: any, program: () => Program) {
   const run = (job: () => Promise<string>) => () => act($, program(), job)
   const show = (cardId: string | null) => () => {
     openCard = cardId
+    prsView = null
     confirming = ''
     problem = ''
     goodNews = ''
@@ -219,6 +255,7 @@ export function drawTab($: any, e: any, program: () => Program) {
   if (e.props.placement === 'widget') return <Text color={waiting ? 'warning' : undefined} weight="semibold">{title}</Text>
   if (!view) return drawClosed()
   const opened = [...view.asks, ...view.looks].find(card => card.id === openCard)
+  if (prsView && !opened) return drawOpenPrs(prsView)
   return opened ? drawOpenCard(opened) : drawHome(view)
 
   function drawClosed() {
@@ -232,7 +269,7 @@ export function drawTab($: any, e: any, program: () => Program) {
     )
   }
 
-  function drawHome({ asks, looks, recent, running, chats, isReading }: View) {
+  function drawHome({ asks, looks, recent, running, chats, prs, isReading }: View) {
     const columns = e.props.bodyColumns >= twoColumns ? 2 : 1
     const rows = Array.from({ length: Math.ceil(asks.length / columns) }, (_, row) => asks.slice(row * columns, (row + 1) * columns))
     const counts = [running && `${running} ${running === 1 ? 'runs' : 'run'} now`, looks.length && `${count(looks.length, 'result', 'results')} to look at`, count(chats, 'chat', 'chats'), isReading && 'still reading the older chats']
@@ -244,14 +281,17 @@ export function drawTab($: any, e: any, program: () => Program) {
             <Text dimColor>{counts.filter(Boolean).join(' · ')}</Text>
             {limits.length > 0 && <Text dimColor>{`Your plan: ${limits.map(limit => `${limit.percentUsed}% of ${limitNames[limit.kind]}`).join(', ')} used`}</Text>}
           </Box>
-          <Button key="page" label="Open the big page" onPress={run(() => program().openPage())} />
+          <Box flexDirection="row" flexShrink={0} gap={1}>
+            {!!prs && <Button key="prs" label={count(prs, 'open pull request', 'open pull requests')} onPress={() => { problem = ''; goodNews = ''; void readOpenPrs($, program()) }} />}
+            <Button key="page" label="Open the big page" onPress={run(() => program().openPage())} />
+          </Box>
         </Box>
         {drawNews()}
         {asks.length > 0 && <Box flexDirection="column" gap={1.5}>
           {rows.slice(0, showsAll ? undefined : firstRows).map((cards, row) => <Box key={`row-${row}`} flexDirection="row" gap={1.5}>{cards.map((card, column) => drawNote(card, row * columns + column, asks.length))}{cards.length < columns && row > 0 && <Box flexGrow={1} width="50%" minWidth={0} />}</Box>)}
           {rows.length > firstRows && <Box flexDirection="row"><Button key="all" label={showsAll ? 'Show fewer' : `Show all ${asks.length}`} onPress={() => { showsAll = !showsAll; redraw($) }} /></Box>}
         </Box>}
-        {recent.length > 0 && drawGroup('Last active', recent.map(chat => drawRow({ key: `chat-${chat.id}`, ...chat, onPress: run(() => openChat($, program(), chat.id)) })))}
+        {recent.length > 0 && drawGroup('Last active', recent.map(drawChat))}
         {looks.length > 0 && drawGroup('To look at', looks.map(card => drawRow({ key: `card-${card.id}`, name: card.name, note: card.title, place: '', age: card.age, tone: 'review', canOpen: true, isOwn: card.isOwn, onPress: show(card.id) })))}
       </Box>
     )
@@ -274,20 +314,25 @@ export function drawTab($: any, e: any, program: () => Program) {
             </Box>
             <Text color={color.text} size="heading" weight="bold" maxLines={4}>{card.title}</Text>
             {(card.goal || card.briefing) && <Text color={color.soft} dimColor={!color.soft} maxLines={2}>{card.goal ? `Goal: ${card.goal}` : card.briefing!.about}</Text>}
-            {card.foot !== '' && <Text color={color.soft} dimColor={!color.soft} wrap="truncate-end">{card.foot}</Text>}
+            {[card.foot, card.family].some(Boolean) && <Text color={color.soft} dimColor={!color.soft} wrap="truncate-end">{[card.foot, card.family].filter(Boolean).join(' · ')}</Text>}
           </Box>
         </Button>
       </Box>
     )
   }
 
+  function drawChat(chat: Chat) {
+    return drawRow({ key: `chat-${chat.id}`, ...chat, onPress: run(() => openChat($, program(), chat.id)) })
+  }
+
   function drawGroup(name: string, rows: unknown[]) {
     return <Box flexDirection="column" gap={1}><Text size="heading" weight="bold">{name}</Text><Box flexDirection="column">{rows}</Box></Box>
   }
 
-  function drawRow(row: { key: string; name: string; note: string; place: string; age: string; tone: Chat['tone']; isOwn: boolean; canOpen: boolean; onPress: () => void }) {
+  function drawRow(row: { key: string; name: string; note: string; place: string; age: string; tone: Chat['tone']; isOwn: boolean; canOpen: boolean; level?: number; onPress: () => void }) {
     const line = (
       <Box flexDirection="row" alignItems="center" gap={1.5} paddingX={1} paddingY={0.75}>
+        {!!row.level && <Box flexShrink={0} width={(row.level - 1) * 2.5 + 1.5}><Box flexGrow={1} /><Text dimColor>↳</Text></Box>}
         <Box flexShrink={0}><Text color={dotColors[row.tone]}>{row.tone === 'calm' ? '○' : '●'}</Text></Box>
         <Box flexShrink={0} width="38%"><Text weight="semibold" wrap="truncate-end">{row.isOwn ? `${row.name} (this chat)` : row.name}</Text></Box>
         <Box flexGrow={1} flexShrink={1} minWidth={0}><Text dimColor wrap="truncate-end">{row.note || row.place}</Text></Box>
@@ -298,6 +343,8 @@ export function drawTab($: any, e: any, program: () => Program) {
   }
 
   function drawOpenCard(card: Card) {
+    const prs = family?.prs ?? facts?.prs ?? []
+    const allBelow = (card.below?.length ?? 0) + (card.hiddenBelow ?? 0)
     return (
       <Box key={`open-${card.id}`} flexDirection="column" gap={2} padding={2}>
         <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={2}>
@@ -309,6 +356,7 @@ export function drawTab($: any, e: any, program: () => Program) {
           <Text size="title" weight="bold">{card.title}</Text>
           <Text dimColor>{[card.isOwn ? 'This chat' : card.name, card.foot].filter(Boolean).join(' · ')}</Text>
           <Text dimColor>{factsProblem || (facts ? numbersOf(facts) : 'Reading the numbers of this chat…')}</Text>
+          {card.startedBy && <Box flexDirection="row" alignItems="center" gap={1}><Text dimColor>Started by</Text><Button key="parent" label={card.startedBy.name} onPress={run(() => openChat($, program(), card.startedBy!.id))} /></Box>}
         </Box>
         {drawBriefing(card)}
         {card.note !== '' && <Text dimColor>{card.note}</Text>}
@@ -316,9 +364,10 @@ export function drawTab($: any, e: any, program: () => Program) {
         {card.choices.length > 0 && <Box flexDirection="column" gap={1}>{card.choices.map(choice => drawChoice(card, choice))}</Box>}
         {card.canReply && <Input key={`own-${card.id}`} rows={2} placeholder={card.choices.length ? 'Or write your own answer' : 'Write your answer'} submitLabel="send" onSubmit={(text: string) => { if (text.trim()) void act($, program(), () => answer($, program(), card, { text })) }} />}
         {drawSmallActions(card)}
-        {facts && facts.prs.length > 0 && drawPart(count(facts.prs.length, 'pull request', 'pull requests'), <Box flexDirection="column" gap={0.5}>{facts.prs.slice(0, showsAllLinks ? undefined : firstLinks).map(drawPullRequest)}</Box>)}
+        {allBelow > 0 && drawPart(`${count(allBelow, 'chat', 'chats')} started from here`, <Box flexDirection="column">{(card.below ?? []).map(drawChat)}{family && <Text dimColor>{familyText(family, card.hiddenBelow ?? 0)}</Text>}</Box>)}
+        {prs.length > 0 && drawPart(count(prs.length, 'pull request', 'pull requests'), <Box flexDirection="column" gap={0.5}>{prs.slice(0, showsAllLinks ? undefined : firstLinks).map(pr => drawPullRequest(pr))}</Box>)}
         {facts && facts.links.length > 0 && drawPart('Links', <Box flexDirection="column" gap={0.5}>{facts.links.slice(0, showsAllLinks ? undefined : firstLinks).map(drawLink)}</Box>)}
-        {facts && Math.max(facts.prs.length, facts.links.length) > firstLinks && <Box flexDirection="row"><Button key="links" label={showsAllLinks ? 'Show fewer' : 'Show all'} onPress={() => { showsAllLinks = !showsAllLinks; redraw($) }} /></Box>}
+        {facts && Math.max(prs.length, facts.links.length) > firstLinks && <Box flexDirection="row"><Button key="links" label={showsAllLinks ? 'Show fewer' : 'Show all'} onPress={() => { showsAllLinks = !showsAllLinks; redraw($) }} /></Box>}
       </Box>
     )
   }
@@ -329,16 +378,38 @@ export function drawTab($: any, e: any, program: () => Program) {
     return [count(turns, 'turn', 'turns'), `${shortNumber(tokens.total)} tokens (${shortNumber(tokens.written)} written)`, price, models[0]?.replace('claude-', '')].filter(Boolean).join(' · ')
   }
 
+  function familyText({ chats, tokens, ...found }: Family, hidden: number) {
+    return `All ${chats} chats together: ${shortNumber(tokens.total)} tokens · ${costText(found)}${hidden ? ` · ${hidden} of them archived` : ''}`
+  }
+
+  function drawOpenPrs({ list, isAsking, problem: listProblem }: PrsView) {
+    const missing = list?.unanswered ?? 0
+    const isSilent = missing > 0 && missing === list!.count
+    const news = isAsking ? (list ? 'Asking GitHub for the states of now…' : 'Reading the list…') : listProblem || (isSilent ? 'GitHub gave no answer. Install the "gh" program and log in with "gh auth login".' : missing ? `GitHub gave no state for ${missing} of them. Your login may not see these repositories.` : '')
+    return (
+      <Box flexDirection="column" gap={2} padding={2}>
+        <Box flexDirection="row"><Button key="back" label="← All chats" onPress={() => { prsView = null; redraw($) }} /></Box>
+        <Box flexDirection="column" gap={0.5}>
+          <Text size="title" weight="bold">{list ? count(list.count, 'open pull request', 'open pull requests') : 'Open pull requests'}</Text>
+          {news !== '' && <Text dimColor>{news}</Text>}
+        </Box>
+        {drawNews()}
+        {(list?.groups ?? []).map(({ title: name, items }) => drawPart(`${name} (${items.length})`, <Box flexDirection="column" gap={0.5}>{items.map(({ pr, chats }) => drawPullRequest(pr, chats[0]))}</Box>))}
+      </Box>
+    )
+  }
+
   /** In a narrow tab the note is below the title, because both need the room. */
-  function drawPullRequest({ url, repo, number, title, state, note, isOwn }: PullRequest) {
+  function drawPullRequest({ url, repo, number, title, state, note, isOwn, from }: PullRequest, chat?: { id: string; name: string }) {
     const isWide = e.props.bodyColumns >= twoColumns
-    const more = [note, !isOwn && 'only mentioned'].filter(Boolean).join(', ')
+    const more = [note, !isOwn && 'only mentioned', from && `from ${from}`].filter(Boolean).join(', ')
     return (
       <Box key={url} flexDirection="row" gap={1}>
         <Box flexShrink={0} width={11}><Text color={stateColors[state]}>{state === 'unknown' ? 'not known' : state}</Text></Box>
         <Box flexShrink={0}><Link href={url} label={`${repo.split('/')[1]} #${number}`} /></Box>
         <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}><Text wrap="truncate-end">{title}</Text>{!isWide && more !== '' && <Text dimColor wrap="truncate-end">{more}</Text>}</Box>
         {isWide && more !== '' && <Box flexShrink={0}><Text dimColor>{more}</Text></Box>}
+        {chat && <Box flexShrink={0} width={isWide ? 24 : 14}><Button key={`pr-chat-${url}`} plain label={`Open the chat ${chat.name}`} onPress={run(() => openChat($, program(), chat.id))}><Text dimColor wrap="truncate-end">{chat.name}</Text></Button></Box>}
       </Box>
     )
   }

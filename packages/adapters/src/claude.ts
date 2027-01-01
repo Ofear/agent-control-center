@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { promisify } from 'node:util'
-import { oneLine, ownWords, readNextStep, shorten, type AgentEvent, type Capabilities, type ChatFacts, type Health, type NextStep } from '@acc/core'
+import { oneLine, ownWords, readNextStep, shorten, type AgentEvent, type Capabilities, type ChatFacts, type ChatPullRequest, type Health, type NextStep } from '@acc/core'
 import { desktopFolderOf, DesktopList, findDesktopEngine, isSpareFolder, programPathsOf, type DesktopSession } from './desktop'
 import { FactsReader } from './facts'
 import { listChats, readMessages, type Message, type SavedChat } from './transcripts'
@@ -146,6 +146,17 @@ export class ClaudeAdapter implements AgentAdapter {
     return { ...facts, prs: [...known.values(), ...others] }
   }
 
+  pullRequests(): { nativeId: string; pr: ChatPullRequest }[] {
+    return [...this.inDesktop.values()].filter(own => own.isCurrent).flatMap(({ nativeId, prs }) => prs.map(pr => ({ nativeId, pr })))
+  }
+
+  async costs(since: number) {
+    const startOf = (chat: SavedChat) => this.inDesktop.get(chat.id)?.startedAt ?? chat.startedAt
+    const chats = (await listChats()).filter(chat => chat.changedAt >= since).sort((a, b) => startOf(a) - startOf(b) || a.updatedAt - b.updatedAt)
+    const answers = await this.factsReader.answersOf(chats.map(chat => chat.id), since)
+    return answers.map(({ id, at, cost }) => ({ nativeId: this.inDesktop.get(id)?.nativeId ?? id, at, cost }))
+  }
+
   async transcript(nativeId: string, cwd: string): Promise<TranscriptLine[]> {
     const messages = await readMessages(nativeId, 200)
     return messages.map(message => ({
@@ -178,7 +189,7 @@ function firstRequest(chat: SavedChat, byId: Map<string, SavedChat>): string {
 /** Gives a session the name and the place it has in Claude Desktop. A run that a script started has no person in it, so it is not in the normal list. */
 function asInDesktop(snapshot: SessionSnapshot, own: DesktopSession | undefined): SessionSnapshot {
   if (!own) return { ...snapshot, isListed: snapshot.live !== null && snapshot.surface !== 'sdk' }
-  return { ...snapshot, isListed: snapshot.live !== null || own.isListed, title: own.title || snapshot.title, surface: 'desktop', desktopId: own.desktopId, isPinned: own.isPinned, taskRun: own.taskRun, needs: own.needs }
+  return { ...snapshot, isListed: snapshot.live !== null || own.isListed, title: own.title || snapshot.title, surface: 'desktop', desktopId: own.desktopId, parentId: own.isCurrent ? own.parentId : null, isPinned: own.isPinned, taskRun: own.taskRun, needs: own.needs }
 }
 
 /** Claude Code also writes its own notes as user messages. */

@@ -66,7 +66,13 @@ You see the same sessions as in the sidebar of Claude Desktop, plus terminal ses
 
 **A chat that sleeps:** Claude Desktop stops the program of a chat that is off the screen for some time. Your answer then opens this chat for some seconds, until it works again. When you pressed the button in the tab, Claude Desktop then shows your chat again. After an answer from the big page or the phone, the opened chat stays on the screen. With several answers, the chats open one after the other.
 
-**What you see about a chat:** its goal (your first message), your last message, the turns, the tokens, the cost, its pull requests with their state, and links to Slack, issues, documents and designs. The cost is an estimate with the prices of the Claude API. With a plan at a fixed price you do not pay it. The state of a pull request comes from GitHub, through the `gh` program and your own login, when you open a card. Without `gh` you see the last state that Claude Desktop knows.
+**Families of chats:** a chat can start other chats, and they can start more. The lists show a child below its parent when both are in the same group. In "All chats" this works in the order of time. A card says who started the chat. A parent shows all chats below it, on every level, with the sum of their cost and all their pull requests. A copy ("fork") counts only its own part.
+
+**Pull requests:** this view shows the open pull requests of all chats in one list. The ones that can be merged come first, then the ones that need a fix. The list comes from Claude Desktop, and the states come from GitHub.
+
+**Costs:** this view shows the cost of the last 7 or 30 days, for each day, each project, and each family of chats. It reads all chats of these days. The first time this can take some seconds.
+
+**What you see about a chat:** its goal (your first message), your last message, the turns, the tokens, the cost, its pull requests with their state, and links to Slack, issues, documents and designs. The cost is an estimate with the prices of the Claude API. With a plan at a fixed price you do not pay it. The state of a pull request comes from GitHub, through the `gh` program and your own login, when you open a card or the view "Pull requests". Without `gh` you see the last state that Claude Desktop knows.
 
 While the page is closed, the mod saves the events and sends them later. A scope with **Block** still works.
 
@@ -84,6 +90,8 @@ In the zip, `check.cmd` (or `./start.sh --check`) shows what works on this compu
 | Home | First the chats that wait for you, as yellow notes. Then the last active chats, pinned chats, results to look at, and older chats. |
 | One by one | One open point at a time. Start it on Home, or press `F`. |
 | All chats | A table with sort and filters. |
+| Pull requests | The open pull requests of all chats: can be merged, needs a fix, waits, draft. |
+| Costs | The cost of the last 7 or 30 days, for each day, project and family of chats. |
 | Map | All chats in groups by project. Groups where nothing runs or waits are behind a button. You can move and close groups. |
 | Project impact | **Changes:** the parts of your system that change now, and which chat does it. First the ones that need care: outside the scope, or the same file in two chats. **Links:** a picture of the parts that use each other. Dashed: planned. Solid: changed. Dotted: may be affected. Red: outside the scope. |
 

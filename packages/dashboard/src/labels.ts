@@ -40,7 +40,7 @@ export const componentKinds: Record<ComponentKind, string> = {
   frontend: 'Frontend', backend: 'Backend', database: 'Database', rag: 'RAG / search', agents: 'AI agents', voice: 'Voice', integration: 'Integrations', auth: 'Sign-in and security', infra: 'Infrastructure', tests: 'Tests', shared: 'Shared code', docs: 'Documents', other: 'Other',
 }
 export const surfaces = { desktop: 'Desktop', cli: 'Terminal', sdk: 'SDK', unknown: 'Claude' } as const
-export const nameOf = (session: Session) => session.titleOverride ?? session.title
+export { nameOf } from '@acc/core'
 export const featureOf = (session: Session) => session.featureOverride ?? session.feature
 
 /** Names that tell nothing are left out. */

@@ -1,12 +1,14 @@
 import { useState } from 'react'
-import { formatAge, type AttentionItem } from '@acc/core'
+import { chatsBelow, childrenOf, formatAge, inFamilies, type AttentionItem } from '@acc/core'
 import type { SessionView } from '@acc/service/src/engine'
+import { Below } from './Family'
 import type { Queued } from './filters'
 import { goalText, isAsk, markOf, nameOf, placeText, stateOf } from './labels'
 import type { AppState } from './store'
 import { Age, Mark } from './ui'
 
-type Props = { app: AppState; shown: Set<string>; queue: Queued[]; waiting: number; search: string; selectedCard: string | null; selected: string | null; onCard: (card: AttentionItem) => void; onSession: (id: string) => void; onSettings: () => void; onFocus: () => void; onAll: (state?: string) => void }
+/** `all`: with archived chats too. A listed chat can have an archived parent. */
+type Props = { app: AppState; all: AppState; shown: Set<string>; queue: Queued[]; waiting: number; search: string; selectedCard: string | null; selected: string | null; onCard: (card: AttentionItem) => void; onSession: (id: string) => void; onSettings: () => void; onFocus: () => void; onAll: (state?: string) => void }
 
 const maxNotes = 9
 /** With many notes only the first ones have the strong colour, so the top of the list still stands out. */
@@ -17,7 +19,7 @@ const maxOlder = 12
 const keys: [string[], string][] = [[['J', 'K'], 'next, previous'], [['1–9'], 'answer'], [['S'], 'later'], [['O'], 'open in Claude'], [['F'], 'one by one'], [['/'], 'search'], [['Esc'], 'close']]
 const count = (number: number, one: string, many: string) => `${number} ${number === 1 ? one : many}`
 
-export function Home({ app, shown, queue, waiting, search, selectedCard, selected, onCard, onSession, onSettings, onFocus, onAll }: Props) {
+export function Home({ app, all, shown, queue, waiting, search, selectedCard, selected, onCard, onSession, onSettings, onFocus, onAll }: Props) {
   const [showAll, setShowAll] = useState(false)
   const sessions = [...app.sessions.values()].filter(session => shown.has(session.id)).sort((a, b) => b.lastEventAt - a.lastEventAt)
   const asks = queue.filter(item => isAsk(item.card))
@@ -32,7 +34,7 @@ export function Home({ app, shown, queue, waiting, search, selectedCard, selecte
   const older = rest.filter(session => !session.pinned)
   const results = new Map(looks.map(({ card }) => [card.sessionId, resultText(card)]))
   const isReadOnly = app.mode === 'real' && !app.bridge.installed
-  const list = (items: SessionView[]) => <ul className="chats">{items.map(session => <li key={session.id}><ChatRow session={session} app={app} isAsking={asking.has(session.id)} result={results.get(session.id) ?? ''} isOn={selected === session.id} onSelect={onSession} /></li>)}</ul>
+  const list = (items: SessionView[]) => <ul className="chats">{inFamilies(items, all.sessions).map(({ item: session, level }) => <li key={session.id} style={{ paddingInlineStart: level * 20 }}>{level > 0 && <Below session={session} app={all} />}<ChatRow session={session} app={app} isAsking={asking.has(session.id)} result={results.get(session.id) ?? ''} isOn={selected === session.id} onSelect={onSession} /></li>)}</ul>
 
   return (
     <div className="home">
@@ -53,7 +55,7 @@ export function Home({ app, shown, queue, waiting, search, selectedCard, selecte
                 <span className="note-top"><b dir="auto">{nameOf(session)}</b><time title={new Date(card.createdAt).toLocaleString()}>{formatAge(Date.now() - card.createdAt) === 'now' ? 'new' : `waits ${formatAge(Date.now() - card.createdAt)}`}</time></span>
                 <strong dir="auto">{card.title}</strong>
                 {noteText(card, session, app.settings.briefings) && <span className="note-about" dir="auto">{noteText(card, session, app.settings.briefings)}</span>}
-                <span className="note-foot">{[card.scopeNote || card.kind !== 'decision' ? mark.label : '', placeText(session, app.maps), ['failed', 'uncertain'].includes(card.state) ? card.stateNote : ''].filter(Boolean).join(' · ')}</span>
+                <span className="note-foot">{[card.scopeNote || card.kind !== 'decision' ? mark.label : '', placeText(session, app.maps), familyText(session, all, asking), ['failed', 'uncertain'].includes(card.state) ? card.stateNote : ''].filter(Boolean).join(' · ')}</span>
               </button>
             </li>
           )
@@ -69,6 +71,14 @@ export function Home({ app, shown, queue, waiting, search, selectedCard, selecte
       {!sessions.length && <p className="nothing">{app.sessions.size ? 'No chat fits your search.' : 'No chat was found yet. New Claude Code chats show up here.'}</p>}
     </div>
   )
+}
+
+/** A chat with children says it, and a child says who started it. The tab writes the same line (`familyLine` in tab.ts). */
+function familyText(session: SessionView, app: AppState, asking: Set<string>): string {
+  const parent = app.sessions.get(session.parentId ?? '')
+  const below = chatsBelow(session.id, childrenOf(app.sessions.values())).filter(({ item }) => item.isListed)
+  const waiting = below.filter(({ item }) => asking.has(item.id)).length
+  return [parent && `started by ${nameOf(parent)}`, below.length && `${count(below.length, 'chat', 'chats')} below${waiting ? `, ${waiting} ${waiting === 1 ? 'waits' : 'wait'}` : ''}`].filter(Boolean).join(' · ')
 }
 
 /** The goal tells what the chat is for. Without one, the briefing does. */

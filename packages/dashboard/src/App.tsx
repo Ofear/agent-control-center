@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isQuietTime, type AttentionItem } from '@acc/core'
 import { CardSheet } from './CardSheet'
 import { isInList, matches, noFilters, nextCard, queueOf, type Filters } from './filters'
+import { Costs } from './Costs'
 import { FilterBar } from './FilterBar'
 import { Home } from './Home'
 import { ImpactMap } from './ImpactMap'
 import { isAsk, nameOf } from './labels'
+import { PullRequests } from './PullRequests'
 import { SessionMap } from './SessionMap'
 import { SessionSheet } from './SessionSheet'
 import { SessionTable } from './SessionTable'
@@ -17,8 +19,8 @@ import { useBackButton } from './back-button'
 import { post, useApp, useIsLoggedOut, useLoadError } from './store'
 import { useMedia, useNow } from './ui'
 
-export type View = 'home' | 'table' | 'sessions' | 'impact' | 'focus'
-const views: { id: View; label: string }[] = [{ id: 'home', label: 'Home' }, { id: 'table', label: 'All chats' }, { id: 'sessions', label: 'Map' }, { id: 'impact', label: 'Project impact' }]
+export type View = 'home' | 'table' | 'prs' | 'costs' | 'sessions' | 'impact' | 'focus'
+const views: { id: View; label: string }[] = [{ id: 'home', label: 'Home' }, { id: 'table', label: 'All chats' }, { id: 'prs', label: 'Pull requests' }, { id: 'costs', label: 'Costs' }, { id: 'sessions', label: 'Map' }, { id: 'impact', label: 'Project impact' }]
 const isTyping = () => document.activeElement?.matches('input, textarea, select, [contenteditable]') ?? false
 
 export function App() {
@@ -113,8 +115,8 @@ export function App() {
   const openSettings = () => setShowSettings(true)
   const showMap = () => setView('impact')
   const sheet = card
-    ? <CardSheet key={card.id} card={card} app={app} onNext={() => step(1)} onPutAway={putAway} onOpenSession={openSession} onShowMap={showMap} onSettings={openSettings} />
-    : selected ? <SessionSheet key={selected.id} session={selected} app={app} onOpenCard={openCard} onShowMap={showMap} onSettings={openSettings} /> : null
+    ? <CardSheet key={card.id} card={card} app={app} asking={asking} onNext={() => step(1)} onPutAway={putAway} onOpenSession={openSession} onShowMap={showMap} onSettings={openSettings} />
+    : selected ? <SessionSheet key={selected.id} session={selected} app={app} asking={asking} onOpenSession={openSession} onOpenCard={openCard} onShowMap={showMap} onSettings={openSettings} /> : null
   const steps = card && line.length > (at >= 0 ? 1 : 0) && <span className="steps"><button className="button" onClick={() => step(-1)} title="Shortcut: K">Previous</button><span>{at >= 0 ? `${at + 1} of ${line.length}` : `${line.length} left`}</span><button className="button" onClick={() => step(1)} title="Shortcut: J">Next</button></span>
   const isFocus = view === 'focus'
 
@@ -133,9 +135,11 @@ export function App() {
       <div className={isFocus ? 'body focus' : sheet ? 'body split' : 'body'}>
         <main className="center" inert={sheet !== null && isNarrow && !isFocus}>
           {view === 'home' && <PhoneTips />}
-          {view === 'home' && <Home app={listed} shown={shown} queue={points} waiting={asking.size} search={filters.search} selectedCard={cardId} selected={sessionId} onCard={openCard} onSession={openSession} onSettings={openSettings} onFocus={() => setView('focus')} onAll={(status = '') => { setFilters({ ...noFilters, status }); setView('table') }} />}
+          {view === 'home' && <Home app={listed} all={app} shown={shown} queue={points} waiting={asking.size} search={filters.search} selectedCard={cardId} selected={sessionId} onCard={openCard} onSession={openSession} onSettings={openSettings} onFocus={() => setView('focus')} onAll={(status = '') => { setFilters({ ...noFilters, status }); setView('table') }} />}
           {view === 'sessions' && <SessionMap app={listed} shown={shown} queue={queue} isNarrow={isNarrow} selected={sessionId} onSelect={openSession} />}
           {view === 'impact' && <ImpactMap app={app} project={impactProject || selected?.projectId || ''} selected={sessionId} shown={shown} onSelect={openSession} onProject={setImpactProject} />}
+          {view === 'prs' && <PullRequests search={filters.search} selected={sessionId} onSession={openSession} />}
+          {view === 'costs' && <Costs search={filters.search} onSession={openSession} />}
           {view === 'table' && <SessionTable app={app} shown={shown} queue={queue} selected={sessionId} onSelect={openSession} />}
           {isFocus && <><div className="side-top"><button className="button" onClick={() => openSession(null)} title="Shortcut: Esc">Back to home</button>{steps}</div>{card && shown.has(card.sessionId) ? sheet : <div className="empty"><h2>{filters.search ? 'Nothing fits your search' : 'Nothing needs you now'}</h2><p>{filters.search ? 'Clear the search to see all open points.' : 'New questions show up here.'}</p></div>}</>}
         </main>
@@ -148,7 +152,7 @@ export function App() {
   )
 }
 
-const iconLines: Partial<Record<View, string>> = { home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', table: 'M4 6h16M4 12h16M4 18h16', sessions: 'M4 4h7v7H4zM14 4h6v6h-6zM4 15h6v5H4zM14 14h6v6h-6z', impact: 'M5 5h5v5H5zM14 14h5v5h-5zM10 7.500h4a2.500 2.500 0 0 1 2.500 2.500v4' }
+const iconLines: Partial<Record<View, string>> = { home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', table: 'M4 6h16M4 12h16M4 18h16', prs: 'M6 4v16M6 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 16V9a3 3 0 0 0-3-3h-4', costs: 'M5 20V11M12 20V4M19 20v-6', sessions: 'M4 4h7v7H4zM14 4h6v6h-6zM4 15h6v5H4zM14 14h6v6h-6z', impact: 'M5 5h5v5H5zM14 14h5v5h-5zM10 7.500h4a2.500 2.500 0 0 1 2.500 2.500v4' }
 const ViewIcon = ({ view }: { view: View }) => <svg className="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={iconLines[view]} /></svg>
 
 /** The keyboard follows the panel that opens, and goes back to the row when it closes. It never leaves a text box. */

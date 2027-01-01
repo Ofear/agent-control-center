@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { findClaude } from '@acc/adapters'
 import { startFakeModel } from './fake-model'
-import { makeFolders, Service, startClaude, until, type Folders } from './world'
+import { freePort, makeFolders, Service, startClaude, until, type Folders } from './world'
 
 const hasClaude = (() => { try { execFileSync(findClaude(), ['--version']); return true } catch { return false } })()
 const desktopId = (number: number) => `local_00000000-0000-4000-8000-00000000000${number}`
@@ -31,7 +31,7 @@ describe.skipIf(!hasClaude || process.platform === 'win32')('a chat that Claude 
     for (const name of ['xdg-open', 'open']) { writeFileSync(join(bin, name), `#!/bin/sh\necho "$1" >> "${links}"\n`); chmodSync(join(bin, name), 0o755) }
     // The page offers an answer to a sleeping chat only when new chats load the mod.
     writeFileSync(join(folders.claude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'control-center@agent-control-center': true } }))
-    service = new Service(folders, 4900 + Math.floor(Math.random() * 90), { PATH: `${bin}:${process.env.PATH}` })
+    service = new Service(folders, await freePort(), { PATH: `${bin}:${process.env.PATH}` })
     await service.start()
     await service.post('/api/settings', { approvedRoots: [folders.repo], briefings: false })
   })

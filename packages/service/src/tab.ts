@@ -1,14 +1,14 @@
-import { type Briefing, canTakeAnswer, formatAge, goalLine, isAsk, isWaitingForHuman, kindNames, oneLine, shorten, sortCards, type AttentionItem, type DecisionOption, type Session } from '@acc/core'
+import { type Briefing, canTakeAnswer, chatsBelow, nameOf, childrenOf, formatAge, goalLine, inFamilies, isAsk, isWaitingForHuman, kindNames, oneLine, shorten, sortCards, type AttentionItem, type DecisionOption, type Session } from '@acc/core'
 import type { Engine } from './engine'
+import { openPullRequests } from './family'
 
 export type TabChoice = { id: string; label: string; text: string; isBest: boolean }
-export type TabCard = { id: string; sessionId: string; revision: number; name: string; goal: string; title: string; text: string; age: string; foot: string; isDanger: boolean; note: string; briefing: Briefing | null; isBriefing: boolean; isOwn: boolean; canReply: boolean; canOpen: boolean; choices: TabChoice[] }
-export type TabChat = { id: string; name: string; note: string; place: string; age: string; tone: 'run' | 'ask' | 'review' | 'calm'; isOwn: boolean; canOpen: boolean }
-export type TabView = { asks: TabCard[]; looks: TabCard[]; recent: TabChat[]; running: number; chats: number; isReading: boolean }
+export type TabCard = { id: string; sessionId: string; revision: number; name: string; goal: string; title: string; text: string; age: string; foot: string; isDanger: boolean; note: string; briefing: Briefing | null; isBriefing: boolean; isOwn: boolean; canReply: boolean; canOpen: boolean; choices: TabChoice[]; startedBy: { id: string; name: string } | null; below: TabChat[]; hiddenBelow: number; /** One line about parent and children. */ family: string }
+export type TabChat = { id: string; name: string; note: string; place: string; age: string; tone: 'run' | 'ask' | 'review' | 'calm'; isOwn: boolean; canOpen: boolean; /** 0 for a chat that stands alone, 1 for a chat below it, and so on. */ level: number }
+export type TabView = { asks: TabCard[]; looks: TabCard[]; recent: TabChat[]; running: number; chats: number; prs: number; isReading: boolean }
 
 const maxRecent = 10
 const maxText = 6000
-const nameOf = (session: Session) => session.titleOverride ?? session.title
 const isRunning = (session: Session) => session.connection === 'live' && session.execution === 'running'
 
 /** What the tab inside Claude shows: the same chats, in the same order, as the first screen of the page. */
@@ -20,15 +20,31 @@ export function tabView(engine: Engine, ownNativeId: string, now = Date.now()): 
   const cards = sortCards(waiting, engine.sessions, now).map(item => item.card)
   const running = sessions.filter(isRunning)
   const recent = [...running, ...sessions.filter(session => !isRunning(session))].slice(0, maxRecent)
-  const toCard = (card: AttentionItem) => cardOf(card, engine, ownId, now)
+  const children = childrenOf(engine.sessions.values())
+  const toChat = (session: Session, level: number) => chatOf(session, engine, cards, ownId, now, level)
+  const toCard = (card: AttentionItem): TabCard => {
+    const session = engine.sessions.get(card.sessionId)!
+    const parent = engine.sessions.get(session.parentId ?? '')
+    const all = chatsBelow(session.id, children).map(({ item }) => item)
+    const below = inFamilies(all.filter(item => item.isListed), engine.sessions).map(({ item, level }) => toChat(item, level))
+    return { ...cardOf(card, engine, ownId, now), startedBy: parent ? { id: parent.id, name: nameOf(parent) } : null, below, hiddenBelow: all.length - below.length, family: familyLine(parent, below) }
+  }
   return {
     asks: cards.filter(isAsk).map(toCard),
     looks: cards.filter(card => !isAsk(card)).map(toCard),
-    recent: recent.map(session => chatOf(session, engine, cards, ownId, now)),
+    recent: inFamilies(recent, engine.sessions).map(({ item, level }) => toChat(item, level)),
+    prs: openPullRequests(engine).length,
     running: running.length,
     chats: sessions.length,
     isReading: engine.isReading,
   }
+}
+
+const count = (number: number, one: string, many: string) => `${number} ${number === 1 ? one : many}`
+/** The page writes the same line (`familyText` in Home.tsx). */
+function familyLine(parent: Session | undefined, below: TabChat[]): string {
+  const waiting = below.filter(chat => chat.tone === 'ask').length
+  return [parent && `started by ${nameOf(parent)}`, below.length && `${count(below.length, 'chat', 'chats')} below${waiting ? `, ${count(waiting, 'waits', 'wait')}` : ''}`].filter(Boolean).join(' · ')
 }
 
 /** The project and the feature. Names that tell nothing are left out. */
@@ -37,18 +53,18 @@ function placeOf(session: Session, engine: Engine): string {
   return [engine.projects.get(session.projectId)?.label ?? '', feature].filter(name => name && name !== 'No project' && name !== 'General').join(' · ')
 }
 
-function chatOf(session: Session, engine: Engine, cards: AttentionItem[], ownId: string, now: number): TabChat {
+function chatOf(session: Session, engine: Engine, cards: AttentionItem[], ownId: string, now: number, level: number): TabChat {
   const own = cards.filter(card => card.sessionId === session.id)
   const result = own.find(card => !isAsk(card))
   const work = session.aiSummary?.now || (isRunning(session) && session.latestPrompt !== session.goal ? session.latestPrompt : '')
   const tone = own.some(isAsk) ? 'ask' : isRunning(session) ? 'run' : result ? 'review' : 'calm'
   const notes = { ask: 'waits for you', run: 'runs now', review: result ? titleOfResult(result) : '', calm: '' }
-  return { id: session.id, name: nameOf(session), note: shorten(oneLine(work), 120) || notes[tone], place: placeOf(session, engine), age: formatAge(now - session.lastEventAt), tone, isOwn: session.id === ownId, canOpen: session.capabilities.open }
+  return { id: session.id, name: nameOf(session), note: shorten(oneLine(work), 120) || notes[tone], place: placeOf(session, engine), age: formatAge(now - session.lastEventAt), tone, isOwn: session.id === ownId, canOpen: session.capabilities.open, level }
 }
 
 const titleOfResult = (card: AttentionItem) => (card.kind === 'review' ? card.title.replace(' ready to look at', '') : card.title)
 
-function cardOf(card: AttentionItem, engine: Engine, ownId: string, now: number): TabCard {
+function cardOf(card: AttentionItem, engine: Engine, ownId: string, now: number): Omit<TabCard, 'startedBy' | 'below' | 'hiddenBelow' | 'family'> {
   const session = engine.sessions.get(card.sessionId)!
   const isPermission = card.kind === 'permission'
   /** Several questions at once, or more than one choice: only the page has a form for them. */
